@@ -31,13 +31,43 @@ nix develop
 go build && ./scorecard
 ```
 
-**Build Environment**: Go 1.23, uses Cobra for CLI framework.
+**Build Environment**: `go.mod` sets `go 1.24` and `toolchain go1.27.4`; the
+Dockerfile builds with the same toolchain. If Go is not on PATH, run
+`nix develop -c go ...`. Uses Cobra for CLI framework.
+
+Checks before committing:
+
+```bash
+nix develop -c go vet ./...
+nix develop -c go test ./...
+nix build
+```
+
+If dependencies change, recompute `vendorHash` in `flake.nix`.
 
 ## Required Environment Variables
 
 - `GITHUB_TOKEN` - GitHub personal access token (for `github` and `incidents` commands)
 - `ASHBY_API_KEY` - Ashby HQ API key (for `ashby` commands)
 - No env vars needed for `datum` commands (uses `datumctl` authentication)
+
+### Scorecard service (`platform`, `serve`)
+
+| Variable | Used by | Purpose |
+| --- | --- | --- |
+| `SCORECARD_MCP_URL` | `platform`, `serve` | Metrics gateway (VictoriaMetrics `query` only) |
+| `SCORECARD_MCP_GRAFANA_URL` | `platform`, `serve` | Grafana gateway (`POST /api/ds/query` only) |
+| `SCORECARD_MCP_API_KEY` | `platform`, `serve` | Gateway API key |
+| `SCORECARD_BILLING_TABLE` | `platform`, `serve` | GCP billing export, `project.dataset.table` |
+| `SCORECARD_BILLING_DATASOURCE_UID` | `platform`, `serve` | Grafana BigQuery datasource UID |
+| `SCORECARD_LISTEN` | `serve` | Listen address (default `[::]:8080`) |
+| `SCORECARD_DB` | `serve` | SQLite path (default `/data/scorecard.db`) |
+| `SCORECARD_FIRST_WEEK` | `serve` | First scorecard Monday, `YYYY-MM-DD` |
+| `SCORECARD_WEEKS` | `serve` | Weeks shown (default 13) |
+| `SCORECARD_SESSION_KEY` | `serve` | Base64 session key, at least 32 bytes |
+| `SCORECARD_ALLOWED_EMAIL_DOMAIN` | `serve` | Bare domain allowed to sign in |
+| `SCORECARD_AUTH_DISABLED` | `serve` | `1` skips sign-in; loopback listen only |
+| `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URL` | `serve` | OIDC sign-in |
 
 ## External Dependencies
 
@@ -62,10 +92,33 @@ scorecard
 │   └── signups             # Count new user signups by week
 ├── github                  # GitHub metrics (cmd/github.go)
 │   └── stars <org>         # Repository star counts for an org/user
-└── incidents <org/repo>    # GitHub incident tracking (cmd/incidents.go)
+├── incidents <org/repo>    # GitHub incident tracking (cmd/incidents.go)
+├── platform [measurable|all]  # Platform KPIs via the MCP gateways (cmd/platform.go)
+│   └── --week, --weeks, --json
+└── serve                   # Scorecard web UI, SQLite store and weekly refresh (cmd/serve.go)
 ```
 
 **Entry Point**: `cmd/root.go` defines root command and calls `Execute()`
+
+### Scorecard Packages
+
+- **`internal/mcp`** - Read-only client for the MCP gateways. Only the
+  VictoriaMetrics `query` tool and `POST /api/ds/query` are permitted;
+  BigQuery SQL must start with SELECT or WITH and contain no `;`.
+- **`internal/measure`** - Measurable definitions, week boundaries and targets.
+- **`internal/collect`** - One collector per measurable, built on `internal/mcp`.
+- **`internal/store`** - SQLite results store, with migrations in
+  `internal/store/migrations/`.
+- **`internal/scheduler`** - Hourly backfill of missing (collector, week) pairs
+  in completed weeks; Monday 06:00 UTC re-collects the last three completed weeks.
+- **`internal/web`** - HTML scorecard, htmx refresh endpoint and CSRF checks.
+  Static assets and templates are embedded.
+- **`internal/auth`** - OIDC sign-in, signed session and state cookies, and
+  the email-domain check. POST-only logout with a same-site check.
+
+Deployment is in `deploy/`: the Kubernetes Workload, HTTPProxy and
+NetworkService, the Litestream replica config (`litestream.yml`) and the
+container entrypoint, which restores and then replicates the database.
 
 ### Shared Utilities
 
@@ -209,7 +262,7 @@ func runMyCommand(cmd *cobra.Command, args []string) error {
 
 - Check `go.mod` is up to date: `go mod tidy`
 - For Nix builds, update `vendorHash` in `flake.nix` if dependencies change
-- Ensure Go 1.23+ is available
+- Ensure Go 1.24+ is available
 
 ## Git Workflow
 
@@ -222,7 +275,7 @@ Based on commit history:
 
 ## Testing
 
-- No automated tests currently (no `*_test.go` files)
+- Unit tests live beside the code: `nix develop -c go test ./...`
 - Manual testing via building and running commands
 - Use `--limit` flag to test with smaller data sets
 - Use `--debug` flags for troubleshooting
