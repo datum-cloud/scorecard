@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -92,6 +93,9 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	base, cancelBase := context.WithCancel(context.Background())
+	defer cancelBase()
+
 	sched := scheduler.New(st, collectors, scheduler.Options{FirstWeek: first, Weeks: weeks, Logger: logger})
 	handler, err := web.New(web.Config{
 		Store:       st,
@@ -105,25 +109,48 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
-	errc := make(chan error, 2)
-	go func() { errc <- sched.Run(ctx) }()
+	srv := &http.Server{
+		Addr:              listen,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return base },
+	}
+	schedDone := make(chan error, 1)
+	go func() { schedDone <- sched.Run(base) }()
+	serveErr := make(chan error, 1)
 	go func() {
 		logger.Info("listening", "addr", listen)
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-			errc <- err
+			serveErr <- err
 		}
 	}()
 
+	var runErr error
+	var schedErr error
+	schedFinished := false
 	select {
 	case <-ctx.Done():
-	case err := <-errc:
-		if err != nil && !errors.Is(err, context.Canceled) {
-			stop()
-			return err
-		}
+	case err := <-serveErr:
+		runErr = err
+	case schedErr = <-schedDone:
+		schedFinished = true
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return srv.Shutdown(shutdown)
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelShutdown()
+	shutdownErr := srv.Shutdown(shutdownCtx)
+
+	if !schedFinished {
+		cancelBase()
+		schedErr = <-schedDone
+	}
+	if errors.Is(shutdownErr, context.DeadlineExceeded) {
+		logger.Warn("shutdown timed out; in-flight requests were cancelled", "err", shutdownErr)
+	} else if shutdownErr != nil {
+		return errors.Join(runErr, schedErr, shutdownErr)
+	}
+	if schedErr != nil && !errors.Is(schedErr, context.Canceled) {
+		return errors.Join(runErr, schedErr)
+	}
+	return runErr
 }
