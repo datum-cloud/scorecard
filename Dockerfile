@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.27.4-bookworm AS build
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/scorecard .
 
-FROM alpine:3.20 AS litestream
+FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc AS litestream
 SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 ARG LITESTREAM_VERSION=0.5.19
 ARG LITESTREAM_SHA256=35d6df14ea5462e442a56f819318a6fd305ae7d9f8a5d9b71b27662124c2ec87
@@ -21,7 +21,7 @@ RUN set -eux; \
     tar -xzf /tmp/litestream.tar.gz -C /out litestream; \
     rm /tmp/litestream.tar.gz
 
-FROM alpine:3.20
+FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
 # hadolint ignore=DL3018
 RUN apk add --no-cache ca-certificates \
     && addgroup -S -g 65532 scorecard \
