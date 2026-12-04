@@ -6,7 +6,7 @@ spec:
   placements:
   - locations: [{name: us-central-1}]
     name: default
-    scaleSettings: {minReplicas: 1}
+    scaleSettings: {minReplicas: 1, maxReplicas: 1, instanceManagementPolicy: OrderedReady}
   template:
     spec:
       networkInterfaces:
