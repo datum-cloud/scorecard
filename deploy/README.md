@@ -32,12 +32,9 @@ metadata:
   name: scorecard-env
 stringData:
   SCORECARD_MCP_API_KEY: <mcp-api-key>
-  SCORECARD_SESSION_KEY: <session-key>
-  OIDC_ISSUER: <oidc-issuer-url>
+  SCORECARD_SESSION_KEY: <base64 32-byte key>
   OIDC_CLIENT_ID: <oidc-client-id>
   OIDC_CLIENT_SECRET: <oidc-client-secret>
-  LITESTREAM_GCS_BUCKET: <gcs-bucket-name>
-  <BILLING_VAR>: <billing-value>
 EOF
 ```
 

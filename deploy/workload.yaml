@@ -25,6 +25,14 @@ spec:
             - {name: HOST, value: '::'}
             - {name: SCORECARD_LISTEN, value: '[::]:8080'}
             - {name: GOOGLE_APPLICATION_CREDENTIALS, value: /var/run/secrets/gcs/key.json}
+            - {name: LITESTREAM_GCS_BUCKET, value: datum-cloud-prod-scorecard-db}
+            - {name: SCORECARD_MCP_URL, value: 'https://mcp.prod.env.datum.net'}
+            - {name: SCORECARD_MCP_GRAFANA_URL, value: 'https://mcp.prod.env.datum.net/logs'}
+            - {name: SCORECARD_BILLING_TABLE, value: datum-cloud-prod.billing_export.gcp_billing_export_v1_01DA12_C7F108_17C825}
+            - {name: SCORECARD_BILLING_DATASOURCE_UID, value: gcp-billing}
+            - {name: OIDC_ISSUER_URL, value: 'https://auth.datum.net'}
+            - {name: OIDC_REDIRECT_URL, value: 'https://scorecard.datum.net/callback'}
+            - {name: SCORECARD_ALLOWED_EMAIL_DOMAIN, value: datum.net}
             envFrom:
             - secretRef: {name: scorecard-env}
             ports: [{name: http, port: 8080, protocol: TCP}]
