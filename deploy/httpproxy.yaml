@@ -1,0 +1,19 @@
+apiVersion: networking.datumapis.com/v1alpha
+kind: HTTPProxy
+metadata:
+  name: scorecard
+spec:
+  hostnames:
+  - scorecard.datum.net
+  rules:
+  - backends:
+    - networkService:
+        name: scorecard
+        port: http
+      weight: 1
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+    timeouts:
+      request: 5m
