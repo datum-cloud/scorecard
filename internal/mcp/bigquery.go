@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -30,6 +31,9 @@ type dsQueryResponse struct {
 }
 
 func (c *Client) BigQuerySQL(ctx context.Context, datasourceUID, sql string, from, to time.Time) (float64, error) {
+	if err := checkReadOnlySQL(sql); err != nil {
+		return 0, err
+	}
 	body := map[string]any{
 		"queries": []map[string]any{{
 			"refId":      "A",
@@ -48,6 +52,30 @@ func (c *Client) BigQuerySQL(ctx context.Context, datasourceUID, sql string, fro
 		return 0, err
 	}
 	return parseDSQueryScalar(text)
+}
+
+func checkReadOnlySQL(sql string) error {
+	trimmed := strings.TrimSpace(sql)
+	upper := strings.ToUpper(trimmed)
+	if !startsWithKeyword(upper, "SELECT") && !startsWithKeyword(upper, "WITH") {
+		return fmt.Errorf("mcp: sql must start with SELECT or WITH")
+	}
+	if strings.Contains(trimmed, ";") {
+		return fmt.Errorf("mcp: sql must not contain ';'")
+	}
+	return nil
+}
+
+func startsWithKeyword(upper, keyword string) bool {
+	if !strings.HasPrefix(upper, keyword) {
+		return false
+	}
+	rest := upper[len(keyword):]
+	if rest == "" {
+		return true
+	}
+	next := rest[0]
+	return !(next == '_' || (next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9'))
 }
 
 func (c *Client) grafanaAPI(ctx context.Context, method, path string, body any) (string, error) {

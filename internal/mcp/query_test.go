@@ -114,3 +114,53 @@ func TestParseDSQueryScalar(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckReadOnlySQL(t *testing.T) {
+	cases := []struct {
+		name string
+		sql  string
+		ok   bool
+	}{
+		{name: "select", sql: "SELECT 1", ok: true},
+		{name: "lowercase select", sql: "select sum(cost) from t", ok: true},
+		{name: "leading whitespace", sql: "  \n\tSELECT 1  \n", ok: true},
+		{name: "with cte", sql: "WITH a AS (SELECT 1) SELECT * FROM a", ok: true},
+		{name: "mixed case with", sql: "With a AS (SELECT 1) SELECT * FROM a", ok: true},
+		{name: "select paren", sql: "SELECT(1)", ok: true},
+		{name: "empty", sql: "", ok: false},
+		{name: "whitespace only", sql: "   ", ok: false},
+		{name: "delete", sql: "DELETE FROM t", ok: false},
+		{name: "drop", sql: "DROP TABLE t", ok: false},
+		{name: "select prefix word", sql: "SELECTED_ROWS FROM t", ok: false},
+		{name: "with prefix word", sql: "WITHDRAW FROM t", ok: false},
+		{name: "union of selects", sql: "SELECT 1 FROM t UNION ALL SELECT 2", ok: true},
+		{name: "comment before select", sql: "-- x\nSELECT 1", ok: false},
+		{name: "semicolon trailing", sql: "SELECT 1;", ok: false},
+		{name: "semicolon stacked", sql: "SELECT 1; DROP TABLE t", ok: false},
+		{name: "semicolon in literal", sql: "SELECT 'a;b'", ok: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkReadOnlySQL(tc.sql)
+			if tc.ok && err != nil {
+				t.Fatalf("checkReadOnlySQL(%q) = %v, want nil", tc.sql, err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatalf("checkReadOnlySQL(%q) = nil, want error", tc.sql)
+			}
+		})
+	}
+}
+
+func TestBigQuerySQLRefusesBeforeRequest(t *testing.T) {
+	client, gateway := newTestClient(t, GrafanaAPIRequestTool)
+	from := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
+	for _, sql := range []string{"DELETE FROM t", "SELECT 1; SELECT 2", ""} {
+		if _, err := client.BigQuerySQL(context.Background(), "gcp-billing", sql, from, from.AddDate(0, 0, 7)); err == nil {
+			t.Fatalf("BigQuerySQL(%q) was permitted", sql)
+		}
+	}
+	if n := gateway.requests.Load(); n != 0 {
+		t.Fatalf("refused SQL reached the gateway (%d requests)", n)
+	}
+}
