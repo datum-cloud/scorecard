@@ -14,13 +14,16 @@ import (
 const (
 	collectTimeout = 3 * time.Minute
 	fireHour       = 6
+	backfillEvery  = time.Hour
+	recentWeeks    = 3
 )
 
 type Options struct {
-	FirstWeek time.Time
-	Weeks     int
-	Now       func() time.Time
-	Logger    *slog.Logger
+	FirstWeek     time.Time
+	Weeks         int
+	BackfillEvery time.Duration
+	Now           func() time.Time
+	Logger        *slog.Logger
 }
 
 type Scheduler struct {
@@ -36,6 +39,9 @@ func New(st store.Store, cs []measure.Collector, opts Options) *Scheduler {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	if opts.BackfillEvery <= 0 {
+		opts.BackfillEvery = backfillEvery
+	}
 	if opts.Weeks < 0 {
 		opts.Weeks = 0
 	}
@@ -44,13 +50,16 @@ func New(st store.Store, cs []measure.Collector, opts Options) *Scheduler {
 
 func (s *Scheduler) RefreshWeek(ctx context.Context, weekStart time.Time) error {
 	ws := measure.WeekStart(weekStart)
-	now := s.opts.Now()
-	if !measure.Completed(ws, now) {
+	if !measure.Completed(ws, s.opts.Now()) {
 		return fmt.Errorf("week %s is not completed", ws.Format(time.DateOnly))
 	}
+	return s.collect(ctx, ws, s.cs)
+}
 
+func (s *Scheduler) collect(ctx context.Context, ws time.Time, cs []measure.Collector) error {
+	now := s.opts.Now()
 	var errs []error
-	for _, c := range s.cs {
+	for _, c := range cs {
 		def := c.Definition()
 		cctx, cancel := context.WithTimeout(ctx, collectTimeout)
 		res, err := c.Collect(cctx, ws)
@@ -71,6 +80,8 @@ func (s *Scheduler) RefreshWeek(ctx context.Context, weekStart time.Time) error 
 	return errors.Join(errs...)
 }
 
+// Backfill collects only the (collector, week) pairs in completed weeks of the
+// window that have no stored result.
 func (s *Scheduler) Backfill(ctx context.Context) error {
 	now := s.opts.Now()
 	weeks := s.window()
@@ -92,11 +103,25 @@ func (s *Scheduler) Backfill(ctx context.Context) error {
 		if !measure.Completed(w, now) {
 			continue
 		}
-		if !s.missingAny(w, have) {
+		missing := s.missing(w, have)
+		if len(missing) == 0 {
 			continue
 		}
-		s.opts.Logger.Info("backfilling week", "week", w.Format(time.DateOnly))
-		if err := s.RefreshWeek(ctx, w); err != nil {
+		s.opts.Logger.Info("backfilling week", "week", w.Format(time.DateOnly), "collectors", len(missing))
+		if err := s.collect(ctx, w, missing); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// refreshRecent re-collects the last recentWeeks completed weeks for every
+// collector, because the billing export lands days after a week closes.
+func (s *Scheduler) refreshRecent(ctx context.Context) error {
+	var errs []error
+	last := LastCompletedWeek(s.opts.Now())
+	for i := 0; i < recentWeeks && ctx.Err() == nil; i++ {
+		if err := s.collect(ctx, last.AddDate(0, 0, -7*i), s.cs); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -104,22 +129,34 @@ func (s *Scheduler) Backfill(ctx context.Context) error {
 }
 
 func (s *Scheduler) Run(ctx context.Context) error {
-	if err := s.Backfill(ctx); err != nil {
-		s.opts.Logger.Error("backfill failed", "err", err)
-	}
+	s.logFailure("backfill failed", s.Backfill(ctx))
+
+	ticker := time.NewTicker(s.opts.BackfillEvery)
+	defer ticker.Stop()
+	timer := time.NewTimer(s.untilFire())
+	defer timer.Stop()
+
 	for {
-		now := s.opts.Now()
-		timer := time.NewTimer(NextFire(now).Sub(now))
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return nil
+		case <-ticker.C:
+			s.logFailure("backfill failed", s.Backfill(ctx))
 		case <-timer.C:
+			s.logFailure("weekly refresh failed", s.refreshRecent(ctx))
+			timer.Reset(s.untilFire())
 		}
-		week := LastCompletedWeek(s.opts.Now())
-		if err := s.RefreshWeek(ctx, week); err != nil {
-			s.opts.Logger.Error("weekly refresh failed", "week", week.Format(time.DateOnly), "err", err)
-		}
+	}
+}
+
+func (s *Scheduler) untilFire() time.Duration {
+	now := s.opts.Now()
+	return NextFire(now).Sub(now)
+}
+
+func (s *Scheduler) logFailure(msg string, err error) {
+	if err != nil {
+		s.opts.Logger.Error(msg, "err", err)
 	}
 }
 
@@ -143,12 +180,13 @@ func (s *Scheduler) window() []time.Time {
 	return measure.QuarterWeeks(s.opts.FirstWeek, s.opts.Weeks)
 }
 
-func (s *Scheduler) missingAny(week time.Time, have map[string]bool) bool {
+func (s *Scheduler) missing(week time.Time, have map[string]bool) []measure.Collector {
 	day := week.UTC().Format(time.DateOnly)
+	var out []measure.Collector
 	for _, c := range s.cs {
 		if !have[c.Definition().Key+"|"+day] {
-			return true
+			out = append(out, c)
 		}
 	}
-	return false
+	return out
 }

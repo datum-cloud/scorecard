@@ -16,11 +16,12 @@ import (
 )
 
 type fakeCollector struct {
-	key string
-	err error
-	mu  sync.Mutex
-	got []time.Time
-	fn  func(ctx context.Context, ws time.Time)
+	key   string
+	err   error
+	failN int
+	mu    sync.Mutex
+	got   []time.Time
+	fn    func(ctx context.Context, ws time.Time)
 }
 
 func (f *fakeCollector) Definition() measure.Definition {
@@ -30,12 +31,16 @@ func (f *fakeCollector) Definition() measure.Definition {
 func (f *fakeCollector) Collect(ctx context.Context, ws time.Time) (measure.Result, error) {
 	f.mu.Lock()
 	f.got = append(f.got, ws)
+	transient := len(f.got) <= f.failN
 	f.mu.Unlock()
 	if f.fn != nil {
 		f.fn(ctx, ws)
 	}
 	if f.err != nil {
 		return measure.Result{}, f.err
+	}
+	if transient {
+		return measure.Result{}, errors.New("transient upstream error")
 	}
 	return measure.Result{Key: f.key, WeekStart: ws, Value: 1}, nil
 }
@@ -207,6 +212,38 @@ func TestBackfillSkipsIncompleteWeeks(t *testing.T) {
 	}
 }
 
+func TestBackfillCollectsOnlyMissingPairs(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	clk := &clock{now: utc(2026, time.January, 22, 0, 0)}
+	a := &fakeCollector{key: "a"}
+	b := &fakeCollector{key: "b"}
+	first := utc(2025, time.December, 29, 0, 0)
+	second := first.AddDate(0, 0, 7)
+	s := New(st, []measure.Collector{a, b}, Options{
+		FirstWeek: first, Weeks: 2, Now: clk.Now, Logger: quietLogger(),
+	})
+	if err := st.Upsert(ctx, measure.Result{Key: "a", WeekStart: first}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := st.Upsert(ctx, measure.Result{Key: "a", WeekStart: second}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := st.Upsert(ctx, measure.Result{Key: "b", WeekStart: second}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	if err := s.Backfill(ctx); err != nil {
+		t.Fatalf("Backfill: %v", err)
+	}
+	if got := a.calls(); len(got) != 0 {
+		t.Errorf("collector a calls = %v, want none", got)
+	}
+	if got := b.calls(); len(got) != 1 || !got[0].Equal(first) {
+		t.Errorf("collector b calls = %v, want only %v", got, first)
+	}
+}
+
 func TestRunBackfillsThenFiresOnMonday(t *testing.T) {
 	st := openStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -214,8 +251,9 @@ func TestRunBackfillsThenFiresOnMonday(t *testing.T) {
 
 	clk := &clock{now: time.Date(2026, time.January, 12, 5, 59, 59, 0, time.UTC)}
 	lastWeek := utc(2026, time.January, 5, 0, 0)
+	recent := []time.Time{lastWeek, lastWeek.AddDate(0, 0, -7), lastWeek.AddDate(0, 0, -14)}
 	c := &fakeCollector{key: "a", fn: func(_ context.Context, ws time.Time) {
-		if ws.Equal(lastWeek) {
+		if ws.Equal(recent[len(recent)-1]) {
 			cancel()
 		}
 	}}
@@ -238,8 +276,60 @@ func TestRunBackfillsThenFiresOnMonday(t *testing.T) {
 		t.Fatal("Run did not fire the Monday refresh and return")
 	}
 	got := c.calls()
-	if len(got) != 1 || !got[0].Equal(lastWeek) {
-		t.Errorf("collector calls = %v, want one refresh for %v", got, lastWeek)
+	if len(got) != len(recent) {
+		t.Fatalf("collector calls = %v, want %v", got, recent)
+	}
+	for i, w := range recent {
+		if !got[i].Equal(w) {
+			t.Errorf("collector call %d = %v, want %v", i, got[i], w)
+		}
+	}
+}
+
+func TestRunRetriesMissingPairsHourly(t *testing.T) {
+	st := openStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	clk := &clock{now: utc(2026, time.January, 12, 12, 0)}
+	week := utc(2026, time.January, 5, 0, 0)
+	a := &fakeCollector{key: "a"}
+	b := &fakeCollector{key: "b", failN: 1}
+	s := New(st, []measure.Collector{a, b}, Options{
+		FirstWeek: week, Weeks: 1, BackfillEvery: 5 * time.Millisecond,
+		Now: clk.Now, Logger: quietLogger(),
+	})
+	if err := st.Upsert(ctx, measure.Result{Key: "a", WeekStart: week}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rows, err := st.Range(ctx, week, measure.WeekEnd(week))
+		if err != nil {
+			t.Fatalf("Range: %v", err)
+		}
+		if len(rows) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("hourly backfill did not store the missing pair")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	if got := a.calls(); len(got) != 0 {
+		t.Errorf("collector a calls = %v, want none", got)
+	}
+	if got := b.calls(); len(got) != 2 || !got[0].Equal(week) || !got[1].Equal(week) {
+		t.Errorf("collector b calls = %v, want the failed week retried once", got)
 	}
 }
 
