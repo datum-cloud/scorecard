@@ -39,3 +39,8 @@ All endpoints and identifiers come from the environment:
 | `SCORECARD_MCP_API_KEY` | Gateway API key, sent as `x-api-key` |
 | `SCORECARD_BILLING_TABLE` | GCP billing export, `project.dataset.table` |
 | `SCORECARD_BILLING_DATASOURCE_UID` | Grafana BigQuery datasource UID for billing |
+
+## Third-party assets
+
+- `internal/web/static/datum-ui/` - datum-ui styles, MIT; see its `LICENSE` and `VERSION`
+- `internal/web/static/vendor/htmx/` - htmx, 0BSD; see its `LICENSE` and `VERSION`
