@@ -22,3 +22,20 @@ Available Commands:
   incidents   Display incident counts by week for a GitHub repository
 ...
 ```
+
+## Platform KPIs
+
+`scorecard platform [measurable|all] [--week YYYY-MM-DD] [--weeks N] [--json]`
+collects weekly platform measurables through the read-only Datum MCP gateways.
+Progress goes to stderr; the table or JSON goes to stdout. Weeks are
+Monday-Sunday UTC and must be completed. The default is the most recent one.
+
+All endpoints and identifiers come from the environment:
+
+| Variable | Purpose |
+| --- | --- |
+| `SCORECARD_MCP_URL` | Metrics gateway; only the VictoriaMetrics `query` tool is called |
+| `SCORECARD_MCP_GRAFANA_URL` | Grafana gateway; only `POST /api/ds/query` is sent |
+| `SCORECARD_MCP_API_KEY` | Gateway API key, sent as `x-api-key` |
+| `SCORECARD_BILLING_TABLE` | GCP billing export, `project.dataset.table` |
+| `SCORECARD_BILLING_DATASOURCE_UID` | Grafana BigQuery datasource UID for billing |
