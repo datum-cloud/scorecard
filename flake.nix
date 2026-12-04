@@ -27,7 +27,7 @@
           pname = "scorecard";
           version = "0.1.0";
           src = ./.;
-          vendorHash = "sha256-hocnLCzWN8srQcO3BMNkd2lt0m54Qe7sqAhUxVZlz1k=";
+          vendorHash = "sha256-KTnu+keZ6dMjlO6AIh1Otn0FZ6gWMO+UyBK96JVes/w=";
         };
       }
     );

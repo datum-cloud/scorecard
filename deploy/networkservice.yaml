@@ -1,0 +1,15 @@
+apiVersion: networking.datumapis.com/v1alpha
+kind: NetworkService
+metadata:
+  name: scorecard
+spec:
+  networkInterfaces:
+    selector:
+      matchLabels:
+        compute.datumapis.com/workload-name: scorecard
+  ports:
+  - name: http
+    port: 8080
+    protocol: TCP
+  trafficDistribution:
+    strategy: Nearest
