@@ -13,7 +13,7 @@
 <body>
 <header class="masthead">
   <h1>Platform Scorecard</h1>
-  {{if .User}}<p class="session">{{.User}} &middot; <a href="/logout">Sign out</a></p>{{end}}
+  {{if .User}}<div class="session">{{.User}} &middot; <form method="post" action="/logout"><button type="submit">Sign out</button></form></div>{{end}}
 </header>
 <main>
 <table class="scorecard">

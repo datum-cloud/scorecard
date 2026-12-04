@@ -31,6 +31,10 @@ a {
   color: var(--muted-foreground);
 }
 
+.session form {
+  display: inline;
+}
+
 .scorecard {
   width: 100%;
   border-collapse: separate;

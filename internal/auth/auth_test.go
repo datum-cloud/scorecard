@@ -408,9 +408,67 @@ func TestLogoutClearsSession(t *testing.T) {
 	state, params := startLogin(t, h)
 	p.email, p.verified = "drew@datum.net", true
 	session := cookieNamed(completeLogin(t, p, h, state, params), sessionCookie)
-	rec := do(h, http.MethodPost, "/logout", session)
+	req := httptest.NewRequest(http.MethodPost, "/logout", nil)
+	req.AddCookie(session)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
 	c := cookieNamed(rec, sessionCookie)
 	if c == nil || c.MaxAge >= 0 {
 		t.Fatalf("logout did not clear the session cookie: %v", c)
+	}
+}
+
+func TestLogoutRequiresPOST(t *testing.T) {
+	p := newFakeProvider(t)
+	a := newTestAuth(t, p)
+	h := appHandler(a)
+	state, params := startLogin(t, h)
+	p.email, p.verified = "drew@datum.net", true
+	session := cookieNamed(completeLogin(t, p, h, state, params), sessionCookie)
+	rec := do(h, http.MethodGet, "/logout", session)
+	if rec.Code == http.StatusFound || rec.Code == http.StatusOK {
+		t.Fatalf("GET /logout = %d, want refusal", rec.Code)
+	}
+	if c := cookieNamed(rec, sessionCookie); c != nil && c.MaxAge < 0 {
+		t.Fatal("GET /logout cleared the session cookie")
+	}
+}
+
+func TestLogoutRefusesCrossSite(t *testing.T) {
+	p := newFakeProvider(t)
+	a := newTestAuth(t, p)
+	h := appHandler(a)
+	state, params := startLogin(t, h)
+	p.email, p.verified = "drew@datum.net", true
+	session := cookieNamed(completeLogin(t, p, h, state, params), sessionCookie)
+
+	cases := []struct {
+		name   string
+		header map[string]string
+		want   int
+	}{
+		{name: "same-origin fetch metadata", header: map[string]string{"Sec-Fetch-Site": "same-origin"}, want: http.StatusFound},
+		{name: "cross-site fetch metadata", header: map[string]string{"Sec-Fetch-Site": "cross-site"}, want: http.StatusForbidden},
+		{name: "same-site fetch metadata", header: map[string]string{"Sec-Fetch-Site": "same-site"}, want: http.StatusForbidden},
+		{name: "none fetch metadata", header: map[string]string{"Sec-Fetch-Site": "none"}, want: http.StatusForbidden},
+		{name: "no metadata, matching origin", header: map[string]string{"Origin": "https://scorecard.example"}, want: http.StatusFound},
+		{name: "no metadata, foreign origin", header: map[string]string{"Origin": "https://evil.example"}, want: http.StatusForbidden},
+		{name: "no metadata, no origin", header: map[string]string{}, want: http.StatusForbidden},
+		{name: "no metadata, null origin", header: map[string]string{"Origin": "null"}, want: http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "https://scorecard.example/logout", nil)
+			req.AddCookie(session)
+			for k, v := range tc.header {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("POST /logout = %d, want %d", rec.Code, tc.want)
+			}
+		})
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -151,7 +152,7 @@ func isLoopback(listenAddr string) bool {
 func (a *Authenticator) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("GET /login", a.login)
 	mux.HandleFunc("GET /callback", a.callback)
-	mux.HandleFunc("/logout", a.logout)
+	mux.HandleFunc("POST /logout", a.logout)
 }
 
 // Middleware requires a valid session for every path except /healthz,
@@ -298,8 +299,26 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		http.Error(w, "sign-out must come from this site", http.StatusForbidden)
+		return
+	}
 	http.SetCookie(w, a.clearCookie(sessionCookie))
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// sameOrigin accepts a request the browser marks same-origin, or one without
+// Sec-Fetch-Site whose Origin header names this host.
+func sameOrigin(r *http.Request) bool {
+	switch site := r.Header.Get("Sec-Fetch-Site"); site {
+	case "same-origin":
+		return true
+	case "":
+		origin, err := url.Parse(r.Header.Get("Origin"))
+		return err == nil && origin.Host != "" && origin.Host == r.Host
+	default:
+		return false
+	}
 }
 
 func (a *Authenticator) readState(r *http.Request) (loginState, error) {
