@@ -1,0 +1,32 @@
+apiVersion: compute.datumapis.com/v1alpha
+kind: Workload
+metadata:
+  name: scorecard
+spec:
+  placements:
+  - locations: [{name: us-central-1}]
+    name: default
+    scaleSettings: {minReplicas: 1}
+  template:
+    spec:
+      networkInterfaces:
+      - {name: eth0, network: {name: default}, ipFamilies: [IPv6]}
+      volumes:
+      - name: gcs-key
+        secret: {secretName: scorecard-gcs}
+      runtime:
+        class: general-purpose
+        resources: {instanceType: datumcloud/d1-standard-2}
+        sandbox:
+          containers:
+          - name: app
+            image: ghcr.io/datum-cloud/scorecard:<tag>
+            env:
+            - {name: HOST, value: '::'}
+            - {name: SCORECARD_LISTEN, value: '[::]:8080'}
+            - {name: GOOGLE_APPLICATION_CREDENTIALS, value: /var/run/secrets/gcs/key.json}
+            envFrom:
+            - secretRef: {name: scorecard-env}
+            ports: [{name: http, port: 8080, protocol: TCP}]
+            volumeAttachments:
+            - {name: gcs-key, mountPath: /var/run/secrets/gcs}

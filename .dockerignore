@@ -1,0 +1,7 @@
+.git
+.github
+scorecard
+result
+*.db
+*.db-wal
+*.db-shm
