@@ -32,6 +32,9 @@ type fakeProvider struct {
 	email     string
 	verified  bool
 	nonceOut  string
+	// omitEmailClaims leaves email and email_verified out of the ID token so
+	// the callback must read them from UserInfo.
+	omitEmailClaims bool
 }
 
 func newFakeProvider(t *testing.T) *fakeProvider {
@@ -48,6 +51,7 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 			"authorization_endpoint":                p.server.URL + "/authorize",
 			"token_endpoint":                        p.server.URL + "/token",
 			"jwks_uri":                              p.server.URL + "/keys",
+			"userinfo_endpoint":                     p.server.URL + "/userinfo",
 			"id_token_signing_alg_values_supported": []string{"RS256"},
 			"response_types_supported":              []string{"code"},
 			"subject_types_supported":               []string{"public"},
@@ -59,6 +63,7 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 		}}})
 	})
 	mux.HandleFunc("/token", p.token)
+	mux.HandleFunc("/userinfo", p.userinfo)
 	p.server = httptest.NewServer(mux)
 	t.Cleanup(p.server.Close)
 	return p
@@ -102,6 +107,10 @@ func (p *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
 		"email":          p.email,
 		"email_verified": p.verified,
 	}
+	if p.omitEmailClaims {
+		delete(claims, "email")
+		delete(claims, "email_verified")
+	}
 	payload, _ := json.Marshal(claims)
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: p.key},
 		(&jose.SignerOptions{}).WithHeader("kid", "test"))
@@ -124,6 +133,20 @@ func (p *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
 		"token_type":   "Bearer",
 		"expires_in":   3600,
 		"id_token":     idToken,
+	})
+}
+
+func (p *fakeProvider) userinfo(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer access" {
+		http.Error(w, "bad access token", http.StatusUnauthorized)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"sub":            "user-1",
+		"email":          p.email,
+		"email_verified": p.verified,
 	})
 }
 
@@ -470,5 +493,45 @@ func TestLogoutRefusesCrossSite(t *testing.T) {
 				t.Fatalf("POST /logout = %d, want %d", rec.Code, tc.want)
 			}
 		})
+	}
+}
+
+func TestCallbackReadsEmailFromUserInfoWhenTokenOmitsIt(t *testing.T) {
+	cases := []struct {
+		name     string
+		email    string
+		verified bool
+		want     int
+	}{
+		{name: "domain member", email: "a@datum.net", verified: true, want: http.StatusFound},
+		{name: "wrong domain", email: "a@evil.com", verified: true, want: http.StatusForbidden},
+		{name: "unverified email", email: "a@datum.net", verified: false, want: http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFakeProvider(t)
+			p.email, p.verified, p.omitEmailClaims = tc.email, tc.verified, true
+			a := newTestAuth(t, p)
+			h := appHandler(a)
+			state, params := startLogin(t, h)
+			rec := completeLogin(t, p, h, state, params)
+			if rec.Code != tc.want {
+				t.Fatalf("callback = %d, want %d (%s)", rec.Code, tc.want, rec.Body.String())
+			}
+			if tc.want == http.StatusFound && cookieNamed(rec, sessionCookie) == nil {
+				t.Fatal("allowed callback did not set the session cookie")
+			}
+		})
+	}
+}
+
+func TestCallbackRejectsUserInfoWithoutEmail(t *testing.T) {
+	p := newFakeProvider(t)
+	p.email, p.verified, p.omitEmailClaims = "", false, true
+	a := newTestAuth(t, p)
+	h := appHandler(a)
+	state, params := startLogin(t, h)
+	if rec := completeLogin(t, p, h, state, params); rec.Code != http.StatusForbidden {
+		t.Fatalf("callback = %d, want 403 (%s)", rec.Code, rec.Body.String())
 	}
 }

@@ -45,6 +45,7 @@ type Config struct {
 
 type Authenticator struct {
 	oauth    oauth2.Config
+	provider *oidc.Provider
 	verifier *oidc.IDTokenVerifier
 	domain   string
 	key      []byte
@@ -54,6 +55,11 @@ type Authenticator struct {
 type session struct {
 	Email   string `json:"e"`
 	Expires int64  `json:"x"`
+}
+
+type emailClaims struct {
+	Email         string `json:"email"`
+	EmailVerified *bool  `json:"email_verified"`
 }
 
 type loginState struct {
@@ -87,6 +93,7 @@ func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 			Endpoint:     provider.Endpoint(),
 			Scopes:       []string{oidc.ScopeOpenID, "email"},
 		},
+		provider: provider,
 		verifier: provider.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
 		domain:   domain,
 		key:      cfg.SessionKey,
@@ -269,15 +276,20 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var claims struct {
-		Email         string `json:"email"`
-		EmailVerified bool   `json:"email_verified"`
-	}
+	var claims emailClaims
 	if err := idToken.Claims(&claims); err != nil {
 		http.Error(w, "sign-in failed", http.StatusUnauthorized)
 		return
 	}
-	if !claims.EmailVerified {
+	if claims.Email == "" || claims.EmailVerified == nil {
+		claims, err = a.userInfoClaims(r.Context(), token, idToken.Subject)
+		if err != nil {
+			log.Printf("auth: userinfo lookup failed: %v", err)
+			http.Error(w, "sign-in failed", http.StatusBadGateway)
+			return
+		}
+	}
+	if claims.EmailVerified == nil || !*claims.EmailVerified {
 		http.Error(w, "email address is not verified", http.StatusForbidden)
 		return
 	}
@@ -296,6 +308,21 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, a.cookie(sessionCookie, value, int(sessionTTL.Seconds())))
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (a *Authenticator) userInfoClaims(ctx context.Context, token *oauth2.Token, subject string) (emailClaims, error) {
+	var claims emailClaims
+	info, err := a.provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+	if err != nil {
+		return claims, err
+	}
+	if info.Subject != subject {
+		return claims, errors.New("userinfo subject does not match the id token")
+	}
+	if err := info.Claims(&claims); err != nil {
+		return claims, err
+	}
+	return claims, nil
 }
 
 func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
