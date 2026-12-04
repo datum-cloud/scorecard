@@ -1,0 +1,222 @@
+body {
+  margin: 0;
+  padding: 1.5rem;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+a {
+  color: var(--primary);
+}
+
+.masthead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.session {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+.scorecard {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--card);
+  color: var(--card-foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: visible;
+}
+
+.scorecard th,
+.scorecard td {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.scorecard thead th {
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.scorecard thead th .name,
+.scorecard thead th .goal {
+  display: block;
+}
+
+.scorecard thead th .goal {
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.scorecard tbody th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.scorecard tbody tr:last-child th,
+.scorecard tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.cell {
+  position: relative;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cell.ok {
+  background: var(--success-100);
+  color: var(--success-500);
+}
+
+.cell.bad {
+  background: var(--toast-error-background);
+  color: var(--toast-error-foreground);
+}
+
+.cell.missing {
+  color: var(--muted-foreground);
+}
+
+.cell.current,
+.week.current th {
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+
+.tag,
+.badge {
+  display: inline-block;
+  padding: 0 0.375rem;
+  border-radius: var(--radius);
+  font-size: 0.6875rem;
+  line-height: 1.25rem;
+  white-space: nowrap;
+}
+
+.tag {
+  background: var(--badge-muted);
+  color: var(--badge-muted-foreground);
+  margin-left: 0.25rem;
+}
+
+.badge.partial {
+  margin-left: 0.375rem;
+  background: var(--badge-warning);
+  color: var(--badge-warning-foreground);
+}
+
+.detail {
+  display: inline-block;
+  margin-left: 0.375rem;
+}
+
+.detail summary {
+  display: inline-block;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  text-align: center;
+  line-height: 1.1rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  list-style: none;
+}
+
+.detail[open] {
+  position: absolute;
+  z-index: 10;
+  min-width: 18rem;
+  padding: 0.75rem;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-tooltip, none);
+  white-space: normal;
+}
+
+.detail dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.75rem;
+  margin: 0.5rem 0 0;
+}
+
+.detail dt {
+  color: var(--muted-foreground);
+}
+
+.detail dd {
+  margin: 0;
+  word-break: break-all;
+}
+
+.detail code {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.actions form {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+button:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.error {
+  color: var(--destructive);
+  font-size: 0.75rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

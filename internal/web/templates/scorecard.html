@@ -1,0 +1,58 @@
+{{define "page"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Platform Scorecard</title>
+  <script src="/static/theme.js"></script>
+  <link rel="stylesheet" href="/static/datum-ui/figma-tokens.css">
+  <link rel="stylesheet" href="/static/datum-ui/alpha.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/vendor/htmx/htmx.min.js" defer></script>
+</head>
+<body>
+<header class="masthead">
+  <h1>Platform Scorecard</h1>
+  {{if .User}}<p class="session">{{.User}} &middot; <a href="/logout">Sign out</a></p>{{end}}
+</header>
+<main>
+<table class="scorecard">
+  <thead>
+    <tr>
+      <th scope="col">Week of</th>
+      {{range .Columns}}<th scope="col" title="{{.Key}}"><span class="name">{{.Name}}</span><span class="goal">{{.Goal}}</span></th>{{end}}
+      <th scope="col"><span class="visually-hidden">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Rows}}{{template "row" .}}{{end}}
+  </tbody>
+</table>
+</main>
+</body>
+</html>{{end}}
+
+{{define "row"}}<tr id="week-{{.ISO}}" class="week{{if .Current}} current{{end}}">
+  <th scope="row">{{.Week}}{{if .Tag}} <span class="tag">{{.Tag}}</span>{{end}}</th>
+  {{range .Cells}}<td class="cell {{.Class}}"{{if .Title}} title="{{.Title}}"{{end}}>
+    <span class="value">{{.Value}}</span>
+    {{if .Partial}}<span class="badge partial">partial</span>{{end}}
+    {{if .HasDetail}}<details class="detail">
+      <summary aria-label="Details">i</summary>
+      <dl>
+        <dt>Numerator</dt><dd>{{.Numerator}}</dd>
+        <dt>Denominator</dt><dd>{{.Denominator}}</dd>
+        {{if .Note}}<dt>Note</dt><dd>{{.Note}}</dd>{{end}}
+        <dt>Query</dt><dd><code>{{.Query}}</code></dd>
+        <dt>Pulled</dt><dd>{{.PulledAt}}</dd>
+      </dl>
+    </details>{{end}}
+  </td>{{end}}
+  <td class="actions">
+    <form hx-post="/refresh?week={{.ISO}}" hx-target="closest tr" hx-swap="outerHTML">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit">Refresh</button>
+      {{if .Error}}<span class="error" role="alert">{{.Error}}</span>{{end}}
+    </form>
+  </td>
+</tr>{{end}}
