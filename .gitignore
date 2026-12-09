@@ -34,3 +34,6 @@ go.work.sum
 
 # Nix
 /result
+
+# Vendored web assets are committed, not Go vendor directories
+!internal/web/static/vendor/

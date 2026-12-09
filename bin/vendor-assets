@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+out="$root/internal/web/static"
+
+datum_ui_version=0.10.1
+datum_ui_integrity=sha512-1P2brrCgnDowE4GauMEka6imnUVI05tZdxpIDte0uAO++qv1yiMFcxUMRaeemlTiMndrocibkbHVNK6zUZZPew==
+htmx_version=2.0.4
+htmx_integrity=sha512-HLxMCdfXDOJirs3vBZl/ZLoY+c7PfM4Ahr2Ad4YXh6d22T5ltbTXFFkpx9Tgb2vvmWFMbIc3LqN2ToNkZJvyYQ==
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+fetch_verified() {
+  local url=$1 integrity=$2 dest=$3
+  curl -fsSL "$url" -o "$dest"
+  local want got
+  want=$(printf '%s' "${integrity#sha512-}" | base64 -d | od -An -tx1 | tr -d ' \n')
+  got=$(sha512sum "$dest" | cut -d' ' -f1)
+  if [ -z "$want" ] || [ "$got" != "$want" ]; then
+    echo "integrity mismatch for $url" >&2
+    exit 1
+  fi
+}
+
+fetch_verified "https://registry.npmjs.org/@datum-cloud/datum-ui/-/datum-ui-$datum_ui_version.tgz" \
+  "$datum_ui_integrity" "$work/datum-ui.tgz"
+mkdir "$work/datum-ui"
+tar -xzf "$work/datum-ui.tgz" -C "$work/datum-ui"
+ui="$work/datum-ui/package"
+
+grep -q '^:root' "$ui/dist/styles/tokens/figma-tokens.css"
+grep -q '^:root' "$ui/dist/styles/themes/alpha.css"
+grep -q '^\.dark' "$ui/dist/styles/themes/alpha.css"
+
+rm -rf "$out/datum-ui"
+mkdir -p "$out/datum-ui"
+cp "$ui/dist/styles/tokens/figma-tokens.css" "$ui/dist/styles/themes/alpha.css" "$ui/LICENSE" "$out/datum-ui/"
+printf '%s\n' "$datum_ui_version" > "$out/datum-ui/VERSION"
+
+fetch_verified "https://registry.npmjs.org/htmx.org/-/htmx.org-$htmx_version.tgz" \
+  "$htmx_integrity" "$work/htmx.tgz"
+mkdir "$work/htmx"
+tar -xzf "$work/htmx.tgz" -C "$work/htmx"
+
+rm -rf "$out/vendor/htmx"
+mkdir -p "$out/vendor/htmx"
+cp "$work/htmx/package/dist/htmx.min.js" "$work/htmx/package/LICENSE" "$out/vendor/htmx/"
+printf '%s\n' "$htmx_version" > "$out/vendor/htmx/VERSION"
