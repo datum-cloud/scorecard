@@ -208,7 +208,7 @@ func runMyCommand(cmd *cobra.Command, args []string) error {
 ### When building fails:
 
 - Check `go.mod` is up to date: `go mod tidy`
-- For Nix builds, update `vendorHash` in `flake.nix` if dependencies change
+- For Nix builds, run `task nix-update-hash` to update `vendorHash` in `flake.nix` if dependencies change (CI does this on pushed branches)
 - Ensure Go 1.23+ is available
 
 ## Git Workflow
