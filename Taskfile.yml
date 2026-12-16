@@ -7,3 +7,46 @@ tasks:
       # nix-update rebuilds the vendored modules, reads the real hash and
       # writes it back. --inputs-from . uses the nixpkgs pinned in flake.lock.
       - nix run --inputs-from . nixpkgs#nix-update -- --flake --version=skip default
+
+  site:publish:
+    desc: Refresh the platform scorecard explainer's data and publish it to Datum Compute
+    # SESSION is a staff datumctl session on prod (email@api.datum.net);
+    # PRICES_SESSION reads the price list (staging until prod has one).
+    # With GRAFANA_TOKEN set, cost per GB and API latency are refreshed too;
+    # without it, the data already published for them is kept.
+    requires:
+      vars: [SESSION, PRICES_SESSION]
+    vars:
+      PROJECT: '{{.PROJECT | default "datum-cloud"}}'
+      SINCE: '{{.SINCE | default "2026-09-28"}}'
+      OUT: '{{.OUT | default ".site-build"}}'
+    cmds:
+      - mkdir -p {{.OUT}}
+      - go build -o {{.OUT}}/scorecard .
+      - >-
+        {{.OUT}}/scorecard platform ghost-revenue --since {{.SINCE}} --json
+        --session {{.SESSION}} --prices-session {{.PRICES_SESSION}} > {{.OUT}}/ghost.raw.json
+      - jq --arg t "$(date -u +'%Y-%m-%d %H:%M')" '.generatedAt = $t' {{.OUT}}/ghost.raw.json > {{.OUT}}/ghost.json
+      - |
+        if [ -n "$GRAFANA_TOKEN" ]; then
+          now="$(date -u +'%Y-%m-%d %H:%M')"
+          {{.OUT}}/scorecard platform cost-per-gb --since {{.SINCE}} --json > {{.OUT}}/cost.raw.json
+          jq --arg t "$now" '.generatedAt = $t' {{.OUT}}/cost.raw.json > {{.OUT}}/cost.json
+          {{.OUT}}/scorecard platform api-latency --since {{.SINCE}} --json > {{.OUT}}/latency.raw.json
+          jq --arg t "$now" '.generatedAt = $t' {{.OUT}}/latency.raw.json > {{.OUT}}/latency.json
+        else
+          echo "GRAFANA_TOKEN is not set: keeping the cost per GB and API latency data already published" >&2
+          datumctl get configmap scorecard-site -o json --project {{.PROJECT}} --session {{.SESSION}} 2>/dev/null > {{.OUT}}/live.json || echo '{}' > {{.OUT}}/live.json
+          for f in cost latency; do jq -r --arg f "$f.json" '.data[$f] // "{}"' {{.OUT}}/live.json > {{.OUT}}/$f.json; done
+        fi
+      - >-
+        jq -n --rawfile html site/index.html --rawfile data {{.OUT}}/ghost.json --rawfile cost {{.OUT}}/cost.json --rawfile latency {{.OUT}}/latency.json
+        '{apiVersion:"v1",kind:"ConfigMap",metadata:{name:"scorecard-site",labels:{app:"scorecard"}},data:{"index.html":$html,"ghost.json":$data,"cost.json":$cost,"latency.json":$latency}}'
+        > {{.OUT}}/site-configmap.json
+      - >-
+        jq -n --rawfile conf site/nginx.conf
+        '{apiVersion:"v1",kind:"ConfigMap",metadata:{name:"scorecard-nginx",labels:{app:"scorecard"}},data:{"default.conf":$conf}}'
+        > {{.OUT}}/nginx-configmap.json
+      - datumctl apply -f {{.OUT}}/site-configmap.json -f {{.OUT}}/nginx-configmap.json --project {{.PROJECT}} --session {{.SESSION}}
+      # Instances read mounted ConfigMaps at start, so roll them.
+      - datumctl compute restart scorecard --project {{.PROJECT}} --session {{.SESSION}}

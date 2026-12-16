@@ -1,0 +1,1076 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Platform scorecard: how the Q4 numbers are calculated</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-1: #ffffff;
+    --surface-2: #f6f6f6;
+    --border: #e4e4e4;
+    --grid: #ececec;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --accent: #1b64be;
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #00b894;
+    --series-4: #f2a600;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-1: #191919;
+      --surface-2: #222222;
+      --border: #333333;
+      --grid: #2c2c2c;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --accent: #6aabf1;
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --series-3: #00a888;
+      --series-4: #d28e05;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .viz-root {
+    background: var(--surface-1); color: var(--text-primary);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 24px 64px; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 19px; margin: 40px 0 10px; }
+  h3 { font-size: 15px; margin: 20px 0 6px; }
+  p { margin: 0 0 12px; max-width: 74ch; }
+  .muted { color: var(--text-secondary); }
+  .small { font-size: 13px; }
+  a { color: var(--accent); }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 24px 0 8px; }
+  .tile { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .tile .label { font-size: 13px; color: var(--text-secondary); }
+  .tile .value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile .sub { font-size: 13px; color: var(--text-secondary); }
+
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); margin: 4px 0 6px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .chart-wrap { position: relative; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  svg text { fill: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+  svg .total-label { fill: var(--text-primary); font-weight: 600; }
+  svg .hit { fill: transparent; cursor: pointer; }
+  svg .hit:hover, svg .hit.selected { fill: var(--text-primary); fill-opacity: 0.05; }
+  .tooltip {
+    position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,.12);
+    min-width: 200px; display: none; z-index: 5;
+  }
+  .tooltip .row { display: flex; justify-content: space-between; gap: 16px; font-variant-numeric: tabular-nums; }
+  .tooltip .row i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; margin-right: 6px; }
+  .tooltip strong { display: block; margin-bottom: 4px; }
+
+  .weeks { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; }
+  .weeks button {
+    font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
+  }
+  .weeks button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 12px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .03em; }
+  td.num, th.num { text-align: right; }
+  tr.total td { font-weight: 600; border-bottom: none; border-top: 2px solid var(--text-primary); }
+  tr.tier td { color: var(--text-secondary); font-size: 13px; padding-top: 2px; padding-bottom: 4px; border-bottom: none; }
+  .table-scroll { overflow-x: auto; }
+
+  ol.steps { padding-left: 22px; max-width: 78ch; }
+  ol.steps li { margin-bottom: 10px; }
+  .callout { border-left: 3px solid var(--accent); background: var(--surface-2); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 12px 0; max-width: 78ch; }
+  #cost-calc td.num { white-space: nowrap; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .status svg { width: 14px; height: 14px; }
+  .status.good { color: var(--text-primary); } .status.good svg { fill: #0aac23; }
+  .status.bad { color: var(--text-primary); } .status.bad svg { fill: #dc3c3d; }
+  .section-head { font-size: 24px; margin: 56px 0 6px; padding-top: 28px; border-top: 1px solid var(--border); }
+  .section-head:first-of-type { border-top: none; margin-top: 28px; padding-top: 0; }
+  nav.toc { display: flex; gap: 16px; flex-wrap: wrap; font-size: 14px; margin: 12px 0 0; }
+  td .note { display: block; font-size: 12px; color: var(--text-secondary); }
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--text-secondary); margin-left: 6px; }
+  footer { margin-top: 48px; font-size: 13px; color: var(--text-secondary); border-top: 1px solid var(--border); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<main>
+  <h1>Platform scorecard, Q4 2026</h1>
+  <p class="muted">How the platform rows of the Q4 2026 scorecard are calculated, week by week.</p>
+  <nav class="toc"><a href="#ghost-revenue">Usage Ghost Revenue</a><a href="#cost-per-gb">Cost per GB</a><a href="#api-latency">p95 API latency</a></nav>
+
+  <h2 class="section-head" id="ghost-revenue">Usage Ghost Revenue</h2>
+  <p class="muted">What each week's metered usage would bill at the public price list, before discounts. Usage
+    billing isn't switched on yet, so this is the revenue the platform would be earning.</p>
+
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Weekly ghost revenue</h2>
+  <p class="small muted">Weeks run Monday to Sunday, UTC. Each week appears in the scorecard column dated the Monday
+    after it ends. Hover over a week for its breakdown, or click it to see the calculation below.</p>
+  <div class="legend" id="legend"></div>
+  <div class="chart-wrap">
+    <svg id="chart" viewBox="0 0 900 320" role="img" aria-label="Stacked bar chart of weekly ghost revenue by vCPU, memory and other usage"></svg>
+    <div class="tooltip" id="tooltip"></div>
+  </div>
+
+  <h2>How one week's number is built</h2>
+  <div class="weeks" id="weeks" role="group" aria-label="Choose a week"></div>
+  <p id="week-summary" class="small"></p>
+  <div class="table-scroll"><table id="calc"></table></div>
+  <p class="small muted">Amounts are summed day by day per billing account before rounding, so a row can differ from
+    its priced usage × rate by a cent. Tiered items show the usage that fell in each tier.</p>
+
+  <h2>Method</h2>
+  <ol class="steps">
+    <li><strong>Read metered usage.</strong> One platform-scope <code>UsageQuery</code>
+      (<code>usage.billing.miloapis.com/v1alpha1</code>) for each batch of 50 billing accounts, covering all
+      <span id="n-accounts">—</span> billing accounts, with daily points per project.</li>
+    <li><strong>Attribute usage to billing accounts.</strong> Each project's usage goes to the billing account it is
+      bound to (its active <code>BillingAccountBinding</code>), because free allowances and tiers apply per account.</li>
+    <li><strong>Convert to the price's unit.</strong> Meters report in their own units, so the usage is converted to
+      the unit each price is quoted in. The conversions are in the price list table below.</li>
+    <li><strong>Price at the public price list.</strong> The rates come from the <code id="pl-name">public</code> price
+      list, before its discounts.</li>
+    <li><strong>Apply tiers per account and calendar month</strong>, as an invoice would. Egress is free for the first
+      200 GB an account uses each month, so a week's egress can land in the free tier or a paid one depending on what
+      the account used earlier in the month.</li>
+    <li><strong>Add up each week</strong> from Monday 00:00 to Sunday 23:59 UTC. Week over week is the change against
+      the week before; the scorecard target is +10%.</li>
+  </ol>
+  <div class="callout small">
+    <strong>Why the public price list, not the accounts' own prices?</strong> The ghost billing run, which prices usage
+    and then discounts it 100%, hasn't reached production. No production billing account has a plan that prices usage,
+    so the billing API's own spend figures are $0. The public list used here is staging's
+    <code>public</code> price list, which prices usage with the 100% ghost discount. Production has no usage price
+    list yet.
+  </div>
+
+  <h2>Not counted</h2>
+  <p class="small muted">Usage the price list has no rate for. It is left out of the totals above.</p>
+  <div class="table-scroll"><table id="unpriced"></table></div>
+
+  <h2>Price list</h2>
+  <div class="table-scroll"><table id="prices"></table></div>
+
+  <h2 class="section-head" id="cost-per-gb">Cost per GB</h2>
+  <p class="muted">What the platform's infrastructure cost for each gigabyte the edge served to customers: the
+    week's infrastructure spend divided by the bytes the customer edge sent to clients. Gigabytes are decimal
+    (10⁹ bytes), the unit egress is billed in.</p>
+  <div id="cost-missing" class="callout small" hidden>The cost per GB figures haven't been published to this page yet.</div>
+  <div id="cost-body" hidden>
+    <div class="tiles" id="cost-tiles"></div>
+
+    <h2>Weekly cost per GB</h2>
+    <p class="small muted">The line is the goal, under $100. Hover over a week for the inputs, or click it to see the
+      calculation below.</p>
+    <div class="chart-wrap">
+      <svg id="cost-chart" viewBox="0 0 900 300" role="img" aria-label="Bar chart of weekly cost per GB served"></svg>
+      <div class="tooltip"></div>
+    </div>
+
+    <h2>Weekly infrastructure spend</h2>
+    <div class="legend" id="spend-legend"></div>
+    <div class="chart-wrap">
+      <svg id="spend-chart" viewBox="0 0 900 300" role="img" aria-label="Stacked bar chart of weekly infrastructure spend by source"></svg>
+      <div class="tooltip"></div>
+    </div>
+
+    <h2>How one week's number is built</h2>
+    <div class="weeks" id="cost-weeks" role="group" aria-label="Choose a week"></div>
+    <p id="cost-summary" class="small"></p>
+    <div class="table-scroll"><table id="cost-calc"></table></div>
+
+    <h3>Top talkers</h3>
+    <p class="small muted">The customer routes that carried the most traffic in the chosen week, by bytes received
+      from their backends. That leaves out the headers and TLS framing the edge adds, so routes add up to a little less
+      than the gigabytes served.</p>
+    <div class="table-scroll"><table id="cost-talkers"></table></div>
+
+    <h2>Method</h2>
+    <ol class="steps">
+      <li><strong>Google Cloud spend</strong> is the gross cost before credits and discounts
+        (<code>cost_type = 'regular'</code>) from the BigQuery billing export (<code id="gcp-table"></code>), counted
+        by when the usage happened. The export runs a day or two behind, so the latest week can still grow a little.</li>
+      <li><strong>Hosting</strong> (NetActuate and Servers.com) is billed monthly. Each month's invoice is spread
+        evenly over the days of that month, and a week gets the days it contains. A week that spans two months takes
+        days from each. When a month's invoice isn't loaded yet, the provider's latest invoice stands in for it and the
+        week is marked <span class="badge">estimated</span>.</li>
+      <li><strong>Spend</strong> is the same as on the "Spend overview" Grafana dashboard: Google Cloud plus hosting.
+        <span id="fixed-note"></span></li>
+      <li><strong>Gigabytes served</strong> are the bytes the customer-facing edge proxies sent to clients during
+        the week (<code id="egress-query"></code>), in decimal gigabytes (10⁹ bytes). Envoy proxies that carry
+        internal traffic (telemetry shipping, the infrastructure control plane's ingress) are left out, and so are
+        the edge proxies' own Prometheus-scrape and readiness-probe listeners, which send about 15 times the
+        customer bytes.</li>
+      <li><strong>Cost per GB</strong> = the week's spend ÷ gigabytes served. Lower is better.</li>
+    </ol>
+    <div class="callout small">
+      <strong>Why the number is high.</strong> Spend barely moves week to week (about $9,100–10,800), while customer
+      traffic is still small: 10–30 GB most weeks of the quarter, then 226 GB and 110 GB in the two weeks to Dec 13.
+      Cost per GB therefore falls almost entirely with traffic. The two low weeks are live video streams from one
+      project (<code>norsk-hls</code>, <code>d1-norsk</code> and related routes); most other weeks, Datum's own sites
+      in the <code>datum-cloud</code> project are the largest talkers. Pick a week below to see its top talkers. Egress is sold at $0.03–$0.05 per GB; this measure
+      counts all infrastructure spend, not only the cost of carrying egress.
+    </div>
+
+    <h2>Hosting invoices used</h2>
+    <div class="table-scroll"><table id="invoices"></table></div>
+  </div>
+
+  <h2 class="section-head" id="api-latency">p95 API latency</h2>
+  <p class="muted">How long the platform API takes to answer: the 95th percentile of request duration on
+    <code>api.datum.net</code> over each whole week. 95% of requests that week finished faster than this. The goal is
+    under <span class="lat-target">180</span>&nbsp;ms.</p>
+  <div id="lat-missing" class="callout small" hidden>The API latency figures haven't been published to this page yet.</div>
+  <div id="lat-body" hidden>
+    <div class="tiles" id="lat-tiles"></div>
+
+    <h2>Weekly p95 latency</h2>
+    <p class="small muted">The line is the goal, under <span class="lat-target">180</span>&nbsp;ms. Hover over a week for its numbers, or click it to see how its p95 is
+      read off the histogram below.</p>
+    <div class="chart-wrap">
+      <svg id="lat-chart" viewBox="0 0 900 300" role="img" aria-label="Bar chart of weekly p95 API latency against the goal"></svg>
+      <div class="tooltip"></div>
+    </div>
+
+    <h2>How one week's number is built</h2>
+    <div class="weeks" id="lat-weeks" role="group" aria-label="Choose a week"></div>
+    <p id="lat-summary" class="small"></p>
+    <div class="legend" id="dist-legend"></div>
+    <div class="chart-wrap">
+      <svg id="dist-chart" viewBox="0 0 900 300" role="img" aria-label="Histogram of request durations for the selected week"></svg>
+      <div class="tooltip"></div>
+    </div>
+    <div class="table-scroll"><table id="lat-calc"></table></div>
+
+    <h3>By request type</h3>
+    <p class="small muted">Reads (GET, LIST) are most of the traffic; writes are slower because they run admission
+      webhooks and are stored before the API answers.</p>
+    <div class="table-scroll"><table id="lat-verbs"></table></div>
+
+    <h2>Method</h2>
+    <ol class="steps">
+      <li><strong>Which requests.</strong> Every request to the platform API server (<code>milo-apiserver</code>,
+        which serves <code>api.datum.net</code>). Requests it passes on to the activity, usage, search and IPAM API
+        servers count too, timed end to end. Long-lived streams (WATCH, CONNECT) are left out: they stay open on
+        purpose and would swamp the percentile. The edge clusters' and Karmada's own API servers are internal and
+        are not counted.</li>
+      <li><strong>The histogram.</strong> The API server sorts every request into duration buckets
+        (<code>apiserver_request_duration_seconds</code>: up to 5&nbsp;ms, 25&nbsp;ms, 50&nbsp;ms, …, 60&nbsp;s). The
+        week's histogram is how many requests landed in each bucket from Monday to Sunday
+        (<code id="lat-query"></code>).</li>
+      <li><strong>The 95th percentile.</strong> Rank the week's requests by duration and take the one 95% of the way
+        up. The histogram says which bucket that request is in; within the bucket, durations are assumed to be spread
+        evenly, so the p95 is interpolated between the bucket's bounds. This is what Prometheus's
+        <code>histogram_quantile</code> does, applied to the whole week at once rather than averaging daily or
+        hourly values.</li>
+    </ol>
+  </div>
+
+  <footer>
+    <p id="generated"></p>
+    <p>Produced by <code>scorecard platform ghost-revenue</code> and <code>scorecard platform cost-per-gb</code>
+      and <code>scorecard platform api-latency</code> (<code>--since 2026-09-28 --json</code>) in
+      <a href="https://github.com/datum-cloud/scorecard">datum-cloud/scorecard</a>.
+      Figures are a snapshot; late usage and billing data can still change recent weeks slightly.
+      Back to the <a href="https://docs.google.com/document/d/1ZmqBJaFc5ufaGAM-2VMQzQMR_6jC-Sic04D6asMAqRM/edit">Q4 2026 scorecard</a>.</p>
+  </footer>
+</main>
+</div>
+
+<script>
+const SERIES = [
+  { key: "vcpu",   name: "vCPU",   color: "var(--series-1)", items: ["vcpu"] },
+  { key: "memory", name: "Memory", color: "var(--series-2)", items: ["memory"] },
+  { key: "other",  name: "Other (egress, requests, IPv4, tokens)", short: "Other", color: "var(--series-3)", items: null },
+];
+const ITEM_NAMES = {
+  vcpu: "vCPU", memory: "Memory", "alb-egress": "Egress", "alb-requests": "Requests",
+  "public-ipv4": "Public IPv4", "input-tokens": "AI input tokens", "output-tokens": "AI output tokens",
+  "cache-read-tokens": "AI cached prompt tokens", "cache-write-tokens": "AI prompt cache writes",
+};
+const UNIT_NAMES = {
+  "By.s": "byte-seconds", "{millicore}.s": "millicore-seconds", "By": "bytes", "s": "seconds",
+  "{request}": "requests", "{token}": "tokens", "{message}": "messages",
+  "gib-second": "GiB-seconds", "vcpu-second": "vCPU-seconds", "GB": "GB", "ip-hour": "IP-hours",
+  "request": "requests", "token": "tokens",
+};
+const SUP = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹" };
+
+const fmtUSD = v => v >= 1000
+  ? "$" + Math.round(v).toLocaleString("en-US")
+  : "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtUSDWhole = v => "$" + Math.round(v).toLocaleString("en-US");
+const fmtPct = v => (v > 0 ? "+" : "") + v.toFixed(0) + "%";
+function fmtBig(v) {
+  if (v === 0) return "0";
+  if (Math.abs(v) < 1e12) {
+    const digits = Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 1 ? 2 : 4;
+    return v.toLocaleString("en-US", { maximumFractionDigits: digits });
+  }
+  const exp = Math.floor(Math.log10(Math.abs(v)));
+  const mant = v / Math.pow(10, exp);
+  return mant.toFixed(2) + " × 10" + String(exp).split("").map(c => SUP[c]).join("");
+}
+function fmtRate(v) {
+  if (v === 0) return "$0";
+  const digits = Math.max(2, 3 - Math.floor(Math.log10(Math.abs(v))));
+  return "$" + v.toFixed(digits);
+}
+function fmtFactor(f) {
+  if (!f) return "—";
+  if (Math.abs(f * 2 ** 30 - 1) < 1e-9) return "÷ 2³⁰";
+  if (f === 1) return "× 1";
+  const inv = 1 / f;
+  if (Math.abs(inv - Math.round(inv)) < 1e-6) {
+    const n = Math.round(inv);
+    if (n >= 1e6 && Math.log10(n) % 1 === 0) return "÷ 10" + String(Math.log10(n)).split("").map(c => SUP[c]).join("");
+    return "÷ " + n.toLocaleString("en-US");
+  }
+  return "× " + f;
+}
+const unitName = u => UNIT_NAMES[u] || u || "";
+const itemName = i => ITEM_NAMES[i] || i;
+const parseDay = s => new Date(s + "T00:00:00Z");
+const fmtDay = d => d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const el = (tag, attrs = {}, text) => {
+  const e = document.createElementNS(tag === "svg" || ["rect", "path", "line", "text", "g"].includes(tag)
+    ? "http://www.w3.org/2000/svg" : "http://www.w3.org/1999/xhtml", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+let DATA, WEEKS, selected, GENERATED;
+
+fetch("ghost.json").then(r => r.json()).then(json => {
+  DATA = json.detail;
+  GENERATED = json.generatedAt;
+  WEEKS = json.weeks.map(w => {
+    const gw = DATA.weeks[w.start] || { total: 0, byItem: {}, usage: {}, rawUsage: {}, tierUsage: {}, accounts: {} };
+    const end = parseDay(w.end);
+    const column = new Date(end.getTime() + 86400000);
+    const parts = SERIES.map(s => {
+      const items = s.items || Object.keys(gw.byItem).filter(i => !["vcpu", "memory"].includes(i));
+      return items.reduce((a, i) => a + (gw.byItem[i] || 0), 0);
+    });
+    return { ...w, gw, column: fmtDay(column), parts };
+  });
+  WEEKS.forEach((w, i) => {
+    const prev = i > 0 ? WEEKS[i - 1].gw.total : null;
+    w.wow = prev ? (w.gw.total - prev) / prev * 100 : null;
+  });
+  selected = WEEKS.length - 1;
+  renderTiles(); renderLegend(); renderChart(); renderWeekButtons(); renderCalc(); renderUnpriced(); renderPrices();
+  document.getElementById("n-accounts").textContent = DATA.billingAccounts;
+  document.getElementById("pl-name").textContent = DATA.priceList;
+});
+
+function renderTiles() {
+  const last = WEEKS[WEEKS.length - 1];
+  const q4 = WEEKS.reduce((a, w) => a + w.gw.total, 0);
+  const tiles = [
+    { label: `Last full week (${last.label})`, value: fmtUSD(last.gw.total), sub: `Scorecard column ${last.column}` },
+    { label: "Week over week", value: last.wow === null ? "—" : fmtPct(last.wow), sub: "Target +10%" },
+    { label: "Q4 to date", value: fmtUSD(q4), sub: `${fmtDay(parseDay(WEEKS[0].start))} to ${fmtDay(parseDay(last.end))}` },
+    { label: "Run rate", value: fmtUSDWhole(last.gw.total * 52 / 12) + "/mo", sub: "Last week × 52 ÷ 12" },
+  ];
+  const root = document.getElementById("tiles");
+  for (const t of tiles) {
+    const d = document.createElement("div"); d.className = "tile";
+    d.innerHTML = `<div class="label"></div><div class="value"></div><div class="sub"></div>`;
+    d.querySelector(".label").textContent = t.label;
+    d.querySelector(".value").textContent = t.value;
+    d.querySelector(".sub").textContent = t.sub;
+    root.appendChild(d);
+  }
+}
+
+function renderLegend() {
+  const root = document.getElementById("legend");
+  for (const s of SERIES) {
+    const span = document.createElement("span");
+    span.innerHTML = `<i style="background:${s.color}"></i>`;
+    span.appendChild(document.createTextNode(s.name));
+    root.appendChild(span);
+  }
+}
+
+function niceMax(v) {
+  const step = [100, 250, 500, 1000, 2500, 5000, 10000].find(s => v / s <= 5) || 10000;
+  return { max: Math.ceil(v / step) * step || step, step };
+}
+
+function renderChart() {
+  const svg = document.getElementById("chart");
+  const W = 900, H = 320, M = { l: 56, r: 12, t: 24, b: 48 };
+  const iw = W - M.l - M.r, ih = H - M.t - M.b;
+  const { max, step } = niceMax(Math.max(...WEEKS.map(w => w.gw.total)));
+  const y = v => M.t + ih - v / max * ih;
+  const band = iw / WEEKS.length, bw = Math.min(44, band * 0.6);
+
+  for (let v = 0; v <= max; v += step) {
+    svg.appendChild(el("line", { x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), stroke: "var(--grid)", "stroke-width": 1 }));
+    svg.appendChild(el("text", { x: M.l - 8, y: y(v) + 4, "text-anchor": "end" }, "$" + v.toLocaleString("en-US")));
+  }
+
+  const tooltip = document.getElementById("tooltip");
+  WEEKS.forEach((w, i) => {
+    const cx = M.l + band * i + band / 2, x = cx - bw / 2;
+    let base = 0;
+    const drawn = w.parts.map((v, s) => ({ v, s })).filter(p => p.v > 0);
+    drawn.forEach((p, k) => {
+      const top = y(base + p.v), bottom = y(base);
+      const gap = k > 0 ? 2 : 0; // 2px surface gap between stacked segments
+      const h = Math.max(0, bottom - top - gap);
+      if (h > 0) {
+        const isTop = k === drawn.length - 1, r = isTop ? Math.min(4, h) : 0;
+        const yb = bottom - gap, yt = yb - h;
+        const d = `M${x},${yb} V${yt + r} Q${x},${yt} ${x + r},${yt} H${x + bw - r} Q${x + bw},${yt} ${x + bw},${yt + r} V${yb} Z`;
+        svg.appendChild(el("path", { d, fill: SERIES[p.s].color }));
+      }
+      base += p.v;
+    });
+    svg.appendChild(el("text", { x: cx, y: H - M.b + 18, "text-anchor": "middle" }, w.label.split("-")[0]));
+    if (i === WEEKS.length - 1) {
+      svg.appendChild(el("text", { x: cx, y: y(w.gw.total) - 8, "text-anchor": "middle", class: "total-label" }, fmtUSDWhole(w.gw.total)));
+    }
+    const hit = el("rect", { x: M.l + band * i, y: M.t, width: band, height: ih, class: "hit", "data-i": i });
+    hit.addEventListener("mousemove", ev => showTooltip(ev, w));
+    hit.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+    hit.addEventListener("click", () => selectWeek(i));
+    svg.appendChild(hit);
+  });
+  svg.appendChild(el("line", { x1: M.l, x2: W - M.r, y1: y(0), y2: y(0), stroke: "var(--text-secondary)", "stroke-width": 1 }));
+  svg.appendChild(el("text", { x: M.l + iw / 2, y: H - 8, "text-anchor": "middle" }, "Week starting (Monday, UTC)"));
+  markSelected();
+}
+
+function showTooltip(ev, w) {
+  const tooltip = document.getElementById("tooltip");
+  const wrap = tooltip.parentElement.getBoundingClientRect();
+  const rows = SERIES.map((s, k) =>
+    `<div class="row"><span><i style="background:${s.color}"></i>${s.short || s.name}</span><span>${fmtUSD(w.parts[k])}</span></div>`).join("");
+  tooltip.innerHTML = `<strong>${w.label}</strong>
+    <div class="row"><span>Total</span><span><b>${fmtUSD(w.gw.total)}</b></span></div>
+    <div class="row"><span>Week over week</span><span>${w.wow === null ? "—" : fmtPct(w.wow)}</span></div>
+    ${rows}
+    <div class="row muted"><span>Scorecard column</span><span>${w.column}</span></div>`;
+  tooltip.style.display = "block";
+  let left = ev.clientX - wrap.left + 14;
+  if (left + tooltip.offsetWidth > wrap.width) left = ev.clientX - wrap.left - tooltip.offsetWidth - 14;
+  tooltip.style.left = left + "px";
+  tooltip.style.top = Math.max(0, ev.clientY - wrap.top - 40) + "px";
+}
+
+function renderWeekButtons() {
+  const root = document.getElementById("weeks");
+  WEEKS.forEach((w, i) => {
+    const b = document.createElement("button");
+    b.textContent = w.label; b.dataset.i = i;
+    b.addEventListener("click", () => selectWeek(i));
+    root.appendChild(b);
+  });
+  markSelected();
+}
+
+function selectWeek(i) { selected = i; markSelected(); renderCalc(); }
+function markSelected() {
+  document.querySelectorAll("#weeks button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.i === selected)));
+  document.querySelectorAll("#chart .hit").forEach(h => h.classList.toggle("selected", +h.dataset.i === selected));
+}
+
+function priceFor(item) { return DATA.prices.find(p => p.item === item); }
+function rateText(p) {
+  const r = p.rates.find(r => !r.match) || p.rates[0];
+  if (r.flat !== undefined) return `${fmtRate(r.flat)} per ${unitName(p.pricingUnit).replace(/s$/, "")}`;
+  return "Tiered (below)";
+}
+
+function renderCalc() {
+  const w = WEEKS[selected], gw = w.gw;
+  const summary = document.getElementById("week-summary");
+  summary.textContent = `${w.label}: ${fmtUSD(gw.total)}` +
+    (w.wow === null ? "" : `, ${fmtPct(w.wow)} on the week before`) + `. Scorecard column ${w.column}.`;
+
+  const t = document.getElementById("calc");
+  t.innerHTML = `<thead><tr><th>Item</th><th class="num">Metered usage</th><th class="num">Conversion</th>
+    <th class="num">Priced usage</th><th>Rate</th><th class="num">Accounts</th><th class="num">Amount</th></tr></thead>`;
+  const tb = document.createElement("tbody");
+  const items = Object.keys(gw.byItem).sort((a, b) => gw.byItem[b] - gw.byItem[a]);
+  if (items.length === 0) {
+    tb.innerHTML = `<tr><td colspan="7" class="muted">No priced usage was metered this week.</td></tr>`;
+  }
+  for (const item of items) {
+    const p = priceFor(item);
+    const tr = document.createElement("tr");
+    const cells = [
+      itemName(item),
+      `${fmtBig(gw.rawUsage[item] || 0)} ${unitName(p.meterUnit)}`,
+      fmtFactor(p.factor),
+      `${fmtBig(gw.usage[item] || 0)} ${unitName(p.pricingUnit)}`,
+      rateText(p),
+      String(gw.accounts[item] || 0),
+      fmtUSD(gw.byItem[item]),
+    ];
+    cells.forEach((c, k) => {
+      const td = document.createElement("td"); td.textContent = c;
+      if ([1, 2, 3, 5, 6].includes(k)) td.className = "num";
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+    const split = gw.tierUsage && gw.tierUsage[item];
+    const rate = p.rates.find(r => !r.match) || p.rates[0];
+    if (split && rate.tiers) {
+      rate.tiers.forEach((tier, k) => {
+        if (!split[k]) return;
+        const range = tier.upTo === undefined ? `over ${tier.from.toLocaleString("en-US")}` :
+          `${tier.from.toLocaleString("en-US")}–${tier.upTo.toLocaleString("en-US")}`;
+        const tr2 = document.createElement("tr"); tr2.className = "tier";
+        tr2.innerHTML = `<td></td><td colspan="2">↳ ${range} ${unitName(p.pricingUnit)} this month</td>
+          <td class="num"></td><td></td><td></td><td class="num"></td>`;
+        // The colspan cell makes six cells: label, range, usage, rate, accounts, amount.
+        tr2.children[2].textContent = `${fmtBig(split[k])} ${unitName(p.pricingUnit)}`;
+        tr2.children[3].textContent = tier.price === 0 ? "Free" : `${fmtRate(tier.price)} per ${p.pricingUnit}`;
+        tr2.children[5].textContent = fmtUSD(split[k] * tier.price);
+        tb.appendChild(tr2);
+      });
+    }
+  }
+  const total = document.createElement("tr"); total.className = "total";
+  total.innerHTML = `<td colspan="6">Week total</td><td class="num"></td>`;
+  total.lastChild.textContent = fmtUSD(gw.total);
+  tb.appendChild(total);
+  t.appendChild(tb);
+}
+
+function renderUnpriced() {
+  const t = document.getElementById("unpriced");
+  if (!DATA.unpriced || DATA.unpriced.length === 0) { t.outerHTML = `<p class="small">Nothing: every metered unit was priced.</p>`; return; }
+  t.innerHTML = `<thead><tr><th>Meter</th><th>Dimension value</th><th class="num">Usage, Q4 to date</th><th>Why not counted</th></tr></thead>`;
+  const tb = document.createElement("tbody");
+  for (const u of DATA.unpriced) {
+    const tr = document.createElement("tr");
+    [u.meter, u.dimensionValue || "—", `${fmtBig(u.total)} ${unitName(u.unit)}`, u.reason].forEach((c, k) => {
+      const td = document.createElement("td"); td.textContent = c; if (k === 2) td.className = "num"; tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  }
+  t.appendChild(tb);
+}
+
+function renderPrices() {
+  const t = document.getElementById("prices");
+  t.innerHTML = `<thead><tr><th>Item</th><th>Meter</th><th>Meter unit → price unit</th><th>Rate</th></tr></thead>`;
+  const tb = document.createElement("tbody");
+  for (const p of DATA.prices) {
+    const rates = p.rates.map(r => {
+      const who = r.match ? `${p.dimension} = ${r.match}: ` : (p.rates.length > 1 ? "otherwise: " : "");
+      if (r.flat !== undefined) return who + `${fmtRate(r.flat)} per ${p.pricingUnit}`;
+      return who + r.tiers.map(t => `${t.from.toLocaleString("en-US")}${t.upTo === undefined ? "+" : "–" + t.upTo.toLocaleString("en-US")} ${p.pricingUnit}: ${t.price === 0 ? "free" : fmtRate(t.price)}`).join("; ");
+    }).join("\n");
+    const conv = p.meterUnit ? `${unitName(p.meterUnit)} ${fmtFactor(p.factor)} → ${unitName(p.pricingUnit)}` : `→ ${unitName(p.pricingUnit)} (no priced usage yet)`;
+    const tr = document.createElement("tr");
+    [itemName(p.item), p.meter, conv, rates].forEach(c => {
+      const td = document.createElement("td"); td.textContent = c; td.style.whiteSpace = "pre-line"; tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  }
+  t.appendChild(tb);
+  document.getElementById("generated").textContent = `Snapshot taken ${GENERATED} UTC.`;
+}
+
+// --- Cost per GB ---------------------------------------------------------------
+
+const PROVIDER_NAMES = { netactuate: "NetActuate", serverscom: "Servers.com", "servers.com": "Servers.com", servers_com: "Servers.com" };
+const providerName = p => PROVIDER_NAMES[p.toLowerCase()] || p.charAt(0).toUpperCase() + p.slice(1);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthName = period => { const [y, m] = period.split("-"); return `${MONTHS[+m - 1]} ${y}`; };
+const daysInMonth = period => { const [y, m] = period.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
+const fmtCents = v => "$" + v.toFixed(2);
+function fmtBytes(b) {
+  if (b >= 1e12) return (b / 1e12).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " TB";
+  if (b >= 1e9) return (b / 1e9).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " GB";
+  return (b / 1e6).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " MB";
+}
+function niceScale(v) {
+  if (!(v > 0)) return { max: 1, step: 0.2 };
+  const raw = v / 5, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+  return { max: Math.ceil(v / step - 1e-9) * step, step };
+}
+
+// barChart draws one bar per week, stacked when a week has several parts.
+// series: [{name, color}]; parts(w) returns one value per series.
+function barChart(svg, weeks, series, parts, o) {
+  const W = 900, H = 300, M = { l: 72, r: 12, t: 24, b: 48 };
+  const iw = W - M.l - M.r, ih = H - M.t - M.b;
+  const totals = weeks.map(w => parts(w).reduce((a, b) => a + b, 0));
+  const { max, step } = niceScale(Math.max(...totals, o.ref ? o.ref.value * 1.15 : 0));
+  const y = v => M.t + ih - v / max * ih;
+  const band = iw / weeks.length, bw = Math.min(44, band * 0.6);
+  const tooltip = svg.nextElementSibling;
+  for (let k = 0; k * step <= max + 1e-12; k++) {
+    const v = k * step;
+    svg.appendChild(el("line", { x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), stroke: "var(--grid)", "stroke-width": 1 }));
+    svg.appendChild(el("text", { x: M.l - 8, y: y(v) + 4, "text-anchor": "end" }, o.axis(v)));
+  }
+  weeks.forEach((w, i) => {
+    const cx = M.l + band * i + band / 2, x = cx - bw / 2;
+    const drawn = parts(w).map((v, s) => ({ v, s })).filter(p => p.v > 0);
+    let base = 0;
+    drawn.forEach((p, k) => {
+      const gap = k > 0 ? 2 : 0;
+      const h = Math.max(0, y(base) - y(base + p.v) - gap);
+      if (h > 0) {
+        const r = k === drawn.length - 1 ? Math.min(4, h) : 0, yb = y(base) - gap, yt = yb - h;
+        svg.appendChild(el("path", { d: `M${x},${yb} V${yt + r} Q${x},${yt} ${x + r},${yt} H${x + bw - r} Q${x + bw},${yt} ${x + bw},${yt + r} V${yb} Z`, fill: series[p.s].color }));
+      }
+      base += p.v;
+    });
+    if (w.missing) {
+      svg.appendChild(el("text", { x: cx, y: y(0) - 6, "text-anchor": "middle" }, "no data"));
+    }
+    svg.appendChild(el("text", { x: cx, y: H - M.b + 18, "text-anchor": "middle" }, w.label.split("-")[0]));
+    if (i === weeks.length - 1 && totals[i] > 0) {
+      svg.appendChild(el("text", { x: cx, y: y(totals[i]) - 8, "text-anchor": "middle", class: "total-label" }, o.total(totals[i])));
+    }
+    const hit = el("rect", { x: M.l + band * i, y: M.t, width: band, height: ih, class: "hit", "data-i": i });
+    hit.addEventListener("mousemove", ev => {
+      const wrap = tooltip.parentElement.getBoundingClientRect();
+      tooltip.innerHTML = o.tip(w);
+      tooltip.style.display = "block";
+      let left = ev.clientX - wrap.left + 14;
+      if (left + tooltip.offsetWidth > wrap.width) left = ev.clientX - wrap.left - tooltip.offsetWidth - 14;
+      tooltip.style.left = left + "px";
+      tooltip.style.top = Math.max(0, ev.clientY - wrap.top - 40) + "px";
+    });
+    hit.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+    hit.addEventListener("click", () => o.click(i));
+    svg.appendChild(hit);
+  });
+  svg.appendChild(el("line", { x1: M.l, x2: W - M.r, y1: y(0), y2: y(0), stroke: "var(--text-secondary)", "stroke-width": 1 }));
+  svg.appendChild(el("text", { x: M.l + iw / 2, y: H - 8, "text-anchor": "middle" }, "Week starting (Monday, UTC)"));
+  if (o.ref) {
+    // The goal, drawn over the bars so it reads as a threshold, not a gridline.
+    svg.appendChild(el("line", { x1: M.l, x2: W - M.r, y1: y(o.ref.value), y2: y(o.ref.value), stroke: "var(--text-primary)", "stroke-width": 1.5, "pointer-events": "none" }));
+  }
+}
+
+const ICON_GOOD = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm3.3 5.2-4 4.5a.8.8 0 0 1-1.2 0L4.4 8.9a.8.8 0 1 1 1.2-1.1l1.1 1.2 3.4-3.8a.8.8 0 1 1 1.2 1Z"/></svg>';
+const ICON_BAD = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm.8 10.5H7.2V10h1.6v1.5Zm0-3H7.2V4.5h1.6v4Z"/></svg>';
+const statusHTML = ok => `<span class="status ${ok ? "good" : "bad"}">${ok ? ICON_GOOD : ICON_BAD}${ok ? "On track" : "Off track"}</span>`;
+// Scorecard goals (the doc's Target column).
+const COST_GOAL = 100; // dollars per GB, lower is better
+const fmtGoal = v => Number.isInteger(v) ? "$" + v : fmtCents(v);
+
+let COST, CWEEKS, CSERIES, cSelected;
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+fetch("cost.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(json => {
+  COST = json.detail;
+  const providers = Object.keys(COST.invoices || {}).sort();
+  const hasFixed = COST.fixedMonthly > 0;
+  CSERIES = [{ key: "gcp", name: "Google Cloud" }, ...providers.map(p => ({ key: p, name: providerName(p) }))];
+  if (hasFixed) CSERIES.push({ key: "fixed", name: "Other fixed" });
+  CSERIES.forEach((s, k) => s.color = `var(--series-${k + 1})`);
+  CWEEKS = json.weeks.map(w => {
+    const cw = COST.weeks[w.start];
+    const column = fmtDay(new Date(parseDay(w.end).getTime() + 86400000));
+    return { ...w, cw, column, missing: !cw || !(cw.egressGB > 0) };
+  });
+  cSelected = CWEEKS.length - 1;
+  document.getElementById("cost-body").hidden = false;
+  document.getElementById("gcp-table").textContent = COST.gcpTable;
+  document.getElementById("egress-query").textContent = COST.egressQuery;
+  document.getElementById("fixed-note").textContent = hasFixed
+    ? `It also includes ${fmtUSD(COST.fixedMonthly)} a month of other fixed spend, spread over the days the same way.`
+    : "Other providers with a flat monthly bill (such as Unikraft) are not included.";
+  renderCostTiles(); renderCostCharts(); renderCostWeeks(); renderCostCalc(); renderInvoices();
+  if (json.generatedAt) {
+    const p = document.createElement("p");
+    p.textContent = `Cost per GB snapshot taken ${json.generatedAt} UTC.`;
+    document.getElementById("generated").after(p);
+  }
+}).catch(() => { document.getElementById("cost-missing").hidden = false; });
+
+function costParts(w) {
+  const cw = w.cw || { gcp: 0, hostingByProvider: {}, fixed: 0 };
+  return CSERIES.map(s => s.key === "gcp" ? cw.gcp : s.key === "fixed" ? cw.fixed : (cw.hostingByProvider || {})[s.key] || 0);
+}
+
+function renderCostTiles() {
+  const withData = CWEEKS.filter(w => !w.missing);
+  const root = document.getElementById("cost-tiles");
+  if (!withData.length) return;
+  const last = withData[withData.length - 1], prev = withData[withData.length - 2];
+  const change = prev ? (last.cw.costPerGB - prev.cw.costPerGB) / prev.cw.costPerGB * 100 : null;
+  const ok = last.cw.costPerGB < COST_GOAL;
+  const goalGB = last.cw.total / COST_GOAL;
+  const tiles = [
+    { label: `Cost per GB, last full week (${last.label})`, value: fmtCents(last.cw.costPerGB),
+      sub: `${change === null ? "" : fmtPct(change) + " on the week before · "}Column ${last.column}` },
+    { label: `Goal: under ${fmtGoal(COST_GOAL)}`, html: statusHTML(ok),
+      sub: ok ? `${fmtCents(COST_GOAL - last.cw.costPerGB)} under the goal`
+              : `Needs ${fmtBytes(goalGB * 1e9)} a week at that spend (+${Math.round((goalGB / last.cw.egressGB - 1) * 100).toLocaleString("en-US")}%)` },
+    { label: "Spend that week", value: fmtUSDWhole(last.cw.total), sub: last.cw.estimated ? "Includes estimated hosting" : "Google Cloud + hosting" },
+    { label: "Served that week", value: fmtBytes(last.cw.egressGB * 1e9), sub: "Sent to clients by the customer edge" },
+  ];
+  for (const t of tiles) {
+    const d = document.createElement("div"); d.className = "tile";
+    d.innerHTML = `<div class="label"></div><div class="value"></div><div class="sub"></div>`;
+    d.querySelector(".label").textContent = t.label;
+    if (t.html) d.querySelector(".value").innerHTML = t.html; else d.querySelector(".value").textContent = t.value;
+    d.querySelector(".sub").textContent = t.sub;
+    root.appendChild(d);
+  }
+}
+
+function renderCostCharts() {
+  const selectCost = i => { cSelected = i; markCostSelected(); renderCostCalc(); };
+  barChart(document.getElementById("cost-chart"), CWEEKS, [{ name: "Cost per GB", color: "var(--series-1)" }],
+    w => [w.missing ? 0 : w.cw.costPerGB], {
+      axis: v => v >= 100 ? "$" + Math.round(v).toLocaleString("en-US") : fmtCents(v), total: fmtCents,
+      ref: { value: COST_GOAL, label: `Goal: under ${fmtGoal(COST_GOAL)}` },
+      tip: w => w.missing ? `<strong>${w.label}</strong><div class="row"><span>No egress data</span></div>` :
+        `<strong>${w.label}</strong>
+        <div class="row"><span>Cost per GB</span><span><b>${fmtCents(w.cw.costPerGB)}</b></span></div>
+        <div class="row"><span>Spend</span><span>${fmtUSDWhole(w.cw.total)}</span></div>
+        <div class="row"><span>Served</span><span>${fmtBytes(w.cw.egressGB * 1e9)}</span></div>
+        ${(w.cw.topTalkers || []).length ? `<div class="row muted"><span>Top talker</span><span>${esc(w.cw.topTalkers[0].project)}/${esc(w.cw.topTalkers[0].route)}, ${w.cw.topTalkers[0].gb.toFixed(0)} GB</span></div>` : ""}
+        <div class="row"><span>Goal</span><span>${statusHTML(w.cw.costPerGB < COST_GOAL)}</span></div>
+        <div class="row muted"><span>Scorecard column</span><span>${w.column}</span></div>`,
+      click: selectCost,
+    });
+  const legend = document.getElementById("spend-legend");
+  for (const s of CSERIES) {
+    const span = document.createElement("span");
+    span.innerHTML = `<i style="background:${s.color}"></i>`;
+    span.appendChild(document.createTextNode(s.name));
+    legend.appendChild(span);
+  }
+  barChart(document.getElementById("spend-chart"), CWEEKS, CSERIES, costParts, {
+    axis: v => "$" + v.toLocaleString("en-US"), total: fmtUSDWhole,
+    tip: w => `<strong>${w.label}</strong>
+      <div class="row"><span>Total</span><span><b>${fmtUSDWhole(w.cw ? w.cw.total : 0)}</b></span></div>` +
+      costParts(w).map((v, k) => `<div class="row"><span><i style="background:${CSERIES[k].color}"></i>${esc(CSERIES[k].name)}</span><span>${fmtUSDWhole(v)}</span></div>`).join(""),
+    click: selectCost,
+  });
+}
+
+function renderCostWeeks() {
+  const root = document.getElementById("cost-weeks");
+  CWEEKS.forEach((w, i) => {
+    const b = document.createElement("button");
+    b.textContent = w.label; b.dataset.i = i;
+    b.addEventListener("click", () => { cSelected = i; markCostSelected(); renderCostCalc(); });
+    root.appendChild(b);
+  });
+  markCostSelected();
+}
+function markCostSelected() {
+  document.querySelectorAll("#cost-weeks button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.i === cSelected)));
+  document.querySelectorAll("#cost-chart .hit, #spend-chart .hit").forEach(h => h.classList.toggle("selected", +h.dataset.i === cSelected));
+}
+
+// Days of week w in each calendar month: {"2026-11": 1, "2026-12": 6}.
+// A week's end is its last day (Sunday), so it is included.
+function daysByMonth(w) {
+  const out = {};
+  for (let d = parseDay(w.start); d <= parseDay(w.end); d = new Date(d.getTime() + 86400000)) {
+    const period = d.toISOString().slice(0, 7);
+    out[period] = (out[period] || 0) + 1;
+  }
+  return out;
+}
+
+function renderCostCalc() {
+  const w = CWEEKS[cSelected], cw = w.cw;
+  const summary = document.getElementById("cost-summary");
+  const t = document.getElementById("cost-calc");
+  t.innerHTML = "";
+  if (!cw) { summary.textContent = `${w.label}: no data.`; return; }
+  if (w.missing) summary.textContent = `${w.label}: spend ${fmtUSDWhole(cw.total)}, but no edge egress was recorded, so there is no cost per GB.`;
+  else summary.innerHTML =`${esc(w.label)}: ${esc(fmtCents(cw.costPerGB))} per GB, ${statusHTML(cw.costPerGB < COST_GOAL)} against the goal of under ${esc(fmtGoal(COST_GOAL))}. Scorecard column ${esc(w.column)}.`;
+  t.innerHTML = `<thead><tr><th>Part</th><th>How it's counted</th><th class="num">Amount</th></tr></thead>`;
+  const tb = document.createElement("tbody");
+  const row = (part, how, amount, cls) => {
+    const tr = document.createElement("tr"); if (cls) tr.className = cls;
+    const a = document.createElement("td"); a.textContent = part;
+    const b = document.createElement("td");
+    (Array.isArray(how) ? how : [how]).forEach((line, k) => {
+      const span = document.createElement("span"); span.textContent = line;
+      if (k > 0) span.className = "note";
+      b.appendChild(span);
+    });
+    const c = document.createElement("td"); c.className = "num"; c.textContent = amount;
+    tr.append(a, b, c); tb.appendChild(tr);
+  };
+  row("Google Cloud", "Gross before credits, from the BigQuery billing export, for usage in this week", fmtUSD(cw.gcp));
+  const days = daysByMonth(w);
+  for (const p of Object.keys(COST.invoices || {}).sort()) {
+    const lines = [];
+    for (const [period, n] of Object.entries(days)) {
+      const used = cw.invoiceUsed && cw.invoiceUsed[period] && cw.invoiceUsed[period][p];
+      if (!used) continue;
+      const amount = COST.invoices[p][used], dim = daysInMonth(period);
+      lines.push(`${monthName(period)}: ${fmtUSD(amount)} ÷ ${dim} days × ${n} day${n === 1 ? "" : "s"} = ${fmtUSD(amount / dim * n)}` +
+        (used !== period ? ` (estimated from the ${monthName(used)} invoice; ${monthName(period)}'s isn't loaded yet)` : ""));
+    }
+    if (!lines.length) lines.push("No invoice for this period");
+    row(providerName(p), lines.length > 1 ? ["Monthly invoice spread over its days:", ...lines] : ["Monthly invoice spread over its days.", ...lines],
+      fmtUSD((cw.hostingByProvider || {})[p] || 0));
+  }
+  if (cw.fixed > 0) row("Other fixed", `${fmtUSD(COST.fixedMonthly)} a month, spread over its days`, fmtUSD(cw.fixed));
+  row("Total spend", "", fmtUSD(cw.total), "total");
+  if (!w.missing) {
+    row("Served by the edge", `${fmtBig(cw.egressGB * 1e9)} bytes sent to clients ÷ 10⁹`, `${fmtBig(cw.egressGB)} GB`);
+    row("Cost per GB", `${fmtUSD(cw.total)} ÷ ${fmtBig(cw.egressGB)} GB`, fmtCents(cw.costPerGB), "total");
+  }
+  t.appendChild(tb);
+  renderTalkers(cw);
+}
+
+function renderTalkers(cw) {
+  const t = document.getElementById("cost-talkers");
+  const talkers = cw.topTalkers || [];
+  if (!talkers.length) { t.innerHTML = `<tbody><tr><td>No route traffic recorded this week.</td></tr></tbody>`; return; }
+  const fmtGB = v => v >= 10 ? v.toFixed(0) : v.toFixed(1);
+  t.innerHTML = `<thead><tr><th>Project</th><th>Route</th><th class="num">GB</th><th class="num">Share of route traffic</th></tr></thead>`;
+  const tb = document.createElement("tbody");
+  let shown = 0;
+  for (const r of talkers) {
+    shown += r.gb;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${esc(r.project)}</td><td><code>${esc(r.route)}</code></td><td class="num">${fmtGB(r.gb)}</td>` +
+      `<td class="num">${(cw.routedGB ? r.gb / cw.routedGB * 100 : 0).toFixed(0)}%</td>`;
+    tb.appendChild(tr);
+  }
+  const rest = Math.max(0, cw.routedGB - shown);
+  const tr = document.createElement("tr"); tr.className = "total";
+  tr.innerHTML = `<td>All routes</td><td>${rest > 0 ? `the rest: ${fmtGB(rest)} GB` : ""}</td><td class="num">${fmtGB(cw.routedGB)}</td><td class="num">100%</td>`;
+  tb.appendChild(tr);
+  t.appendChild(tb);
+}
+
+function renderInvoices() {
+  const t = document.getElementById("invoices");
+  const periods = [...new Set(Object.values(COST.invoices || {}).flatMap(o => Object.keys(o)))].sort();
+  const providers = Object.keys(COST.invoices || {}).sort();
+  if (!providers.length) { t.outerHTML = `<p class="small">No hosting invoices were found.</p>`; return; }
+  t.innerHTML = `<thead><tr><th>Month</th>${providers.map(p => `<th class="num">${esc(providerName(p))}</th>`).join("")}</tr></thead>`;
+  const tb = document.createElement("tbody");
+  for (const period of periods) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${esc(monthName(period))}</td>` + providers.map(p => {
+      const v = COST.invoices[p][period];
+      return `<td class="num">${v === undefined ? "—" : esc(fmtUSD(v))}</td>`;
+    }).join("");
+    tb.appendChild(tr);
+  }
+  t.appendChild(tb);
+}
+
+// --- p95 API latency ------------------------------------------------------------
+
+const fmtMs = v => v >= 100 ? Math.round(v) + " ms" : v >= 10 ? v.toFixed(1) + " ms" : v.toFixed(2) + " ms";
+const leMs = le => le === "+Inf" ? Infinity : parseFloat(le) * 1000;
+const fmtLe = le => le === "+Inf" ? "∞" : (leMs(le) >= 1000 ? (leMs(le) / 1000) + " s" : leMs(le) + " ms");
+const fmtCount = v => Math.round(v).toLocaleString("en-US");
+
+let LAT, LWEEKS, lSelected, LAT_TARGET = 180;
+
+fetch("latency.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(json => {
+  LAT = json.detail;
+  if (!LAT || !LAT.weeks) throw new Error("empty");
+  if (json.target) LAT_TARGET = json.target;
+  document.querySelectorAll(".lat-target").forEach(e => e.textContent = LAT_TARGET);
+  LWEEKS = json.weeks.map(w => {
+    const lw = LAT.weeks[w.start];
+    const column = fmtDay(new Date(parseDay(w.end).getTime() + 86400000));
+    return { ...w, lw, column, missing: !lw };
+  });
+  lSelected = LWEEKS.length - 1;
+  document.getElementById("lat-body").hidden = false;
+  document.getElementById("lat-query").textContent = LAT.query;
+  renderLatTiles(); renderLatChart(); renderLatWeeks(); renderLatWeek();
+  if (json.generatedAt) {
+    const p = document.createElement("p");
+    p.textContent = `API latency snapshot taken ${json.generatedAt} UTC.`;
+    document.getElementById("generated").after(p);
+  }
+}).catch(() => { document.getElementById("lat-missing").hidden = false; });
+
+function renderLatTiles() {
+  const withData = LWEEKS.filter(w => !w.missing);
+  if (!withData.length) return;
+  const last = withData[withData.length - 1], prev = withData[withData.length - 2];
+  const root = document.getElementById("lat-tiles");
+  const tiles = [
+    { label: `p95, last full week (${last.label})`, value: fmtMs(last.lw.p95Ms), sub: `Scorecard column ${last.column}`, html: null },
+    { label: `Goal: under ${LAT_TARGET} ms`, value: null, html: statusHTML(last.lw.p95Ms < LAT_TARGET),
+      sub: `${fmtMs(LAT_TARGET - last.lw.p95Ms)} under the goal` },
+    { label: "Median (p50)", value: fmtMs(last.lw.p50Ms), sub: "Half of requests were faster" },
+    { label: "Requests that week", value: (last.lw.requests / 1e6).toFixed(0) + "M",
+      sub: prev ? `${fmtPct((last.lw.requests - prev.lw.requests) / prev.lw.requests * 100)} on the week before` : "" },
+  ];
+  if (last.lw.p95Ms >= LAT_TARGET) tiles[1].sub = `${fmtMs(last.lw.p95Ms - LAT_TARGET)} over the goal`;
+  for (const t of tiles) {
+    const d = document.createElement("div"); d.className = "tile";
+    d.innerHTML = `<div class="label"></div><div class="value"></div><div class="sub"></div>`;
+    d.querySelector(".label").textContent = t.label;
+    if (t.html) d.querySelector(".value").innerHTML = t.html; else d.querySelector(".value").textContent = t.value;
+    d.querySelector(".sub").textContent = t.sub;
+    root.appendChild(d);
+  }
+}
+
+function renderLatChart() {
+  barChart(document.getElementById("lat-chart"), LWEEKS, [{ name: "p95", color: "var(--series-1)" }],
+    w => [w.missing ? 0 : w.lw.p95Ms], {
+      axis: v => Math.round(v) + " ms", total: fmtMs,
+      ref: { value: LAT_TARGET, label: `Goal: under ${LAT_TARGET} ms` },
+      tip: w => w.missing ? `<strong>${w.label}</strong><div class="row"><span>No data</span></div>` :
+        `<strong>${w.label}</strong>
+        <div class="row"><span>p95</span><span><b>${fmtMs(w.lw.p95Ms)}</b></span></div>
+        <div class="row"><span>p50</span><span>${fmtMs(w.lw.p50Ms)}</span></div>
+        <div class="row"><span>Requests</span><span>${(w.lw.requests / 1e6).toFixed(1)}M</span></div>
+        <div class="row"><span>Goal</span><span>${statusHTML(w.lw.p95Ms < LAT_TARGET)}</span></div>
+        <div class="row muted"><span>Scorecard column</span><span>${w.column}</span></div>`,
+      click: i => { lSelected = i; markLatSelected(); renderLatWeek(); },
+    });
+}
+
+function renderLatWeeks() {
+  const root = document.getElementById("lat-weeks");
+  LWEEKS.forEach((w, i) => {
+    const b = document.createElement("button");
+    b.textContent = w.label; b.dataset.i = i;
+    b.addEventListener("click", () => { lSelected = i; markLatSelected(); renderLatWeek(); });
+    root.appendChild(b);
+  });
+  const legend = document.getElementById("dist-legend");
+  legend.innerHTML = `<span><i style="background:var(--series-1)"></i>Requests in the bucket</span>` +
+    `<span><i style="background:var(--series-2)"></i>The bucket holding the 95th-percentile request</span>`;
+  markLatSelected();
+}
+function markLatSelected() {
+  document.querySelectorAll("#lat-weeks button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.i === lSelected)));
+  document.querySelectorAll("#lat-chart .hit").forEach(h => h.classList.toggle("selected", +h.dataset.i === lSelected));
+}
+
+function renderLatWeek() {
+  const w = LWEEKS[lSelected], lw = w.lw;
+  const summary = document.getElementById("lat-summary");
+  const svg = document.getElementById("dist-chart"), calc = document.getElementById("lat-calc"), verbs = document.getElementById("lat-verbs");
+  svg.innerHTML = ""; calc.innerHTML = ""; verbs.innerHTML = "";
+  if (!lw) { summary.textContent = `${w.label}: no data.`; return; }
+  summary.innerHTML = `${esc(w.label)}: p95 ${esc(fmtMs(lw.p95Ms))}, ${statusHTML(lw.p95Ms < LAT_TARGET)} against the goal. Scorecard column ${esc(w.column)}.`;
+
+  // Per-bucket counts from the cumulative histogram. Buckets past 99.9% of
+  // requests fold into one "slower" bar, so the chart isn't mostly empty axis.
+  const b = lw.buckets;
+  const total = b[b.length - 1].count, rank = 0.95 * total;
+  const k = b.findIndex(x => x.count >= rank);
+  const all = b.map((x, i) => ({ le: x.le, lower: i ? b[i - 1].le : "0", n: x.count - (i ? b[i - 1].count : 0), cum: x.count }));
+  const cut = Math.max(k + 1, all.findIndex(p => p.cum >= 0.999 * total));
+  const per = all.slice(0, cut + 1);
+  if (cut + 1 < all.length) {
+    const rest = all.slice(cut + 1);
+    per.push({ le: "+Inf", lower: all[cut].le, n: rest.reduce((a, p) => a + p.n, 0), cum: total, folded: true });
+  }
+  const barLabel = p => p.folded ? `>${fmtLe(p.lower)}` : `≤${fmtLe(p.le)}`;
+
+  // Histogram of the week's requests by duration bucket.
+  const W = 900, H = 300, M = { l: 64, r: 12, t: 20, b: 56 };
+  const iw = W - M.l - M.r, ih = H - M.t - M.b;
+  const shares = per.map(p => p.n / total * 100);
+  const { max, step } = niceScale(Math.max(...shares));
+  const y = v => M.t + ih - v / max * ih;
+  const band = iw / per.length, bw = Math.min(56, band * 0.6);
+  for (let v = 0; v <= max + 1e-9; v += step) {
+    svg.appendChild(el("line", { x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), stroke: "var(--grid)", "stroke-width": 1 }));
+    svg.appendChild(el("text", { x: M.l - 8, y: y(v) + 4, "text-anchor": "end" }, Math.round(v) + "%"));
+  }
+  const tooltip = svg.nextElementSibling;
+  per.forEach((p, i) => {
+    const x = M.l + band * i + (band - bw) / 2, h = Math.max(0, y(0) - y(shares[i]));
+    if (h > 0) {
+      const r = Math.min(4, h), yt = y(0) - h;
+      svg.appendChild(el("path", { d: `M${x},${y(0)} V${yt + r} Q${x},${yt} ${x + r},${yt} H${x + bw - r} Q${x + bw},${yt} ${x + bw},${yt + r} V${y(0)} Z`,
+        fill: i === k ? "var(--series-2)" : "var(--series-1)" }));
+    }
+    svg.appendChild(el("text", { x: M.l + band * i + band / 2, y: H - M.b + 16, "text-anchor": "middle", class: i === k ? "total-label" : "" }, barLabel(p)));
+    svg.appendChild(el("text", { x: M.l + band * i + band / 2, y: y(shares[i]) - 6, "text-anchor": "middle" }, shares[i] >= 0.1 ? shares[i].toFixed(1) + "%" : "<0.1%"));
+    const hit = el("rect", { x: M.l + band * i, y: M.t, width: band, height: ih, class: "hit" });
+    hit.addEventListener("mousemove", ev => {
+      const wrap = tooltip.parentElement.getBoundingClientRect();
+      tooltip.innerHTML = `<strong>${p.folded ? "Slower than " + fmtLe(p.lower) : fmtLe(p.lower) + " to " + fmtLe(p.le)}</strong>
+        <div class="row"><span>Requests</span><span>${fmtCount(p.n)}</span></div>
+        <div class="row"><span>Share</span><span>${shares[i].toFixed(2)}%</span></div>
+        <div class="row"><span>Faster than ${fmtLe(p.le)}</span><span>${(p.cum / total * 100).toFixed(2)}%</span></div>`;
+      tooltip.style.display = "block";
+      let left = ev.clientX - wrap.left + 14;
+      if (left + tooltip.offsetWidth > wrap.width) left = ev.clientX - wrap.left - tooltip.offsetWidth - 14;
+      tooltip.style.left = left + "px"; tooltip.style.top = Math.max(0, ev.clientY - wrap.top - 40) + "px";
+    });
+    hit.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+    svg.appendChild(hit);
+  });
+  svg.appendChild(el("line", { x1: M.l, x2: W - M.r, y1: y(0), y2: y(0), stroke: "var(--text-secondary)", "stroke-width": 1 }));
+  svg.appendChild(el("text", { x: M.l + iw / 2, y: H - 10, "text-anchor": "middle" }, "Request duration bucket (the last bar holds the slowest 0.1%)"));
+
+  // The interpolation, written out.
+  const lowerMs = k > 0 ? leMs(b[k - 1].le) : 0, upperMs = leMs(b[k].le);
+  const below = k > 0 ? b[k - 1].count : 0, inBucket = b[k].count - below;
+  calc.innerHTML = `<thead><tr><th>Step</th><th>Working</th><th class="num">Result</th></tr></thead>`;
+  const tb = document.createElement("tbody");
+  const row = (a, how, res, cls) => {
+    const tr = document.createElement("tr"); if (cls) tr.className = cls;
+    [a, how, res].forEach((c, j) => { const td = document.createElement("td"); td.textContent = c; if (j === 2) td.className = "num"; tr.appendChild(td); });
+    tb.appendChild(tr);
+  };
+  row("Requests that week", "All requests in the histogram", fmtCount(total));
+  row("Rank of the p95 request", `95% × ${fmtCount(total)}`, fmtCount(rank));
+  row("Bucket it falls in", `${fmtCount(below)} requests took up to ${fmtLe(k > 0 ? b[k - 1].le : "0")}; ${fmtCount(b[k].count)} took up to ${fmtLe(b[k].le)}`,
+    `${fmtLe(k > 0 ? b[k - 1].le : "0")} to ${fmtLe(b[k].le)}`);
+  if (isFinite(upperMs)) {
+    row("Position in the bucket", `(${fmtCount(rank)} − ${fmtCount(below)}) ÷ ${fmtCount(inBucket)} requests in the bucket`,
+      ((rank - below) / inBucket * 100).toFixed(1) + "% of the way");
+    row("p95", `${fmtMs(lowerMs)} + (${fmtMs(upperMs)} − ${fmtMs(lowerMs)}) × ${((rank - below) / inBucket).toFixed(3)}`, fmtMs(lw.p95Ms), "total");
+  } else {
+    row("p95", "Beyond the last finite bucket: the histogram can only say it is at least this", fmtMs(lw.p95Ms), "total");
+  }
+  calc.appendChild(tb);
+
+  verbs.innerHTML = `<thead><tr><th>Verb</th><th class="num">Requests</th><th class="num">Share</th><th class="num">p95</th></tr></thead>`;
+  const vb = document.createElement("tbody");
+  Object.entries(lw.byVerb).sort((a, b) => b[1].requests - a[1].requests).forEach(([verb, v]) => {
+    const tr = document.createElement("tr");
+    [verb, fmtCount(v.requests), (v.requests / total * 100).toFixed(1) + "%", fmtMs(v.p95Ms)].forEach((c, j) => {
+      const td = document.createElement("td"); td.textContent = c; if (j) td.className = "num"; tr.appendChild(td);
+    });
+    vb.appendChild(tr);
+  });
+  verbs.appendChild(vb);
+}
+</script>
+</body>
+</html>
