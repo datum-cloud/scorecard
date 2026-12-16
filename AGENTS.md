@@ -38,6 +38,9 @@ go build && ./scorecard
 - `GITHUB_TOKEN` - GitHub personal access token (for `github` and `incidents` commands)
 - `ASHBY_API_KEY` - Ashby HQ API key (for `ashby` commands)
 - No env vars needed for `datum` commands (uses `datumctl` authentication)
+- `GRAFANA_TOKEN` - Grafana service account token, Viewer role (for `platform cost-per-gb`, `api-latency`, `health`, `discover`, `report`)
+- `GRAFANA_URL` - optional, defaults to `https://grafana.prod.env.datum.net`
+- `GRAFANA_PROM_DATASOURCE` - optional UID of the VictoriaMetrics datasource, when Grafana has no default Prometheus datasource
 
 ## External Dependencies
 
@@ -62,7 +65,14 @@ scorecard
 │   └── signups             # Count new user signups by week
 ├── github                  # GitHub metrics (cmd/github.go)
 │   └── stars <org>         # Repository star counts for an org/user
-└── incidents <org/repo>    # GitHub incident tracking (cmd/incidents.go)
+├── incidents <org/repo>    # GitHub incident tracking (cmd/incidents.go)
+└── platform                # Platform scorecard rows (cmd/platform*.go, ghost.go, grafana.go)
+    ├── ghost-revenue       # Usage priced before discounts (datumctl UsageQuery, staff session)
+    ├── cost-per-gb         # GCP + hosting spend / edge egress GB (Grafana)
+    ├── api-latency         # Weekly p95 of apiserver_request_duration_seconds (Grafana)
+    ├── health              # 0-100 composite: latency 40%, error budget 60% (Grafana)
+    ├── discover            # Label values behind the metrics, to tune selectors
+    └── report              # All four rows, one column per week
 ```
 
 **Entry Point**: `cmd/root.go` defines root command and calls `Execute()`
@@ -140,6 +150,72 @@ scorecard
   - `--histo` flag displays 6-month histogram
 - `applicant-map`: Shows candidate data with geo information
   - `--debug` flag shows candidate and application structures
+
+### Platform Commands (`cmd/platform.go`, `cmd/platform_metrics.go`, `cmd/ghost.go`, `cmd/grafana.go`)
+
+These fill the platform rows of the company scorecard. `scorecard platform report --since 2026-10-05`
+prints all four for every completed week of Q4. Columns are labelled with the week's dates ("Dec 7-13").
+
+- **Ghost revenue**: metered usage priced at the public PriceList, before its discounts.
+  - Prod has no usage prices (no PriceList; plans price no meters), and the ghost billing run never
+    reached prod, so `spend` from UsageQuery is always empty there. Prices are read from a PriceList
+    (`--price-list public`) through `--prices-session`, which can point at staging
+    (`you@datum.net@api.staging.env.datum.net`) until prod has one.
+  - Usage: one platform UsageQuery per 50 billing accounts over the whole range, `granularity: Day`,
+    grouped by `project_name` (and by any dimension a rate matches on, e.g. `model`). Projects map to
+    billing accounts through active BillingAccountBindings.
+  - Pricing mirrors an invoice: per billing account and calendar month, so tiers and free allowances
+    (egress: 200 GB free) carry over; queries start at the first of the first week's month for that.
+    Meter units (UCUM: `By`, `By.s`, `{millicore}.s`, `s`) are converted to pricing units in
+    `unitFactor`; add a row there when a new price unit appears.
+  - Usage with no price, conversion or matching rate is listed on stderr as "not counted".
+  - Needs staff sessions (`--session`, `--prices-session` as email@api-host).
+  - `datumctl create` needs `--validate=false`: client-side validation lists CRDs, which users can't.
+- **Cost per GB**: weekly spend / edge egress in GB of 10^9 bytes, the unit egress is billed in
+  (`envoy_http_downstream_cx_tx_bytes_total`).
+  Spend matches the "Spend overview" Grafana dashboard (datum-cloud/infra
+  `infrastructure/monitoring/dashboards/base/spend-overview`): GCP gross before credits from the
+  BigQuery billing export via the `gcp-billing` Grafana datasource, plus NetActuate and Servers.com
+  monthly invoices (`hosting_invoice_line_amount_usd{provider,period}`) spread evenly over each month's
+  days. A month without an invoice yet uses the provider's latest one and is flagged as estimated.
+- **p95 API latency**: the platform API only, `job="milo-apiserver"` (api.datum.net), without WATCH and
+  CONNECT. Milo's timing includes the aggregated API servers it proxies to; the edge clusters' and
+  Karmada's API servers are internal and left out. The whole histogram over a week is ~70k series
+  scraped every 15s, over VictoriaMetrics' 1e9-samples-per-query limit, so `fetchAPILatency` queries
+  `increase(...[7d])` one `le` bucket at a time (24 queries a week, ~3s each) and computes the
+  percentile in Go (`histogramQuantile`, which matches PromQL's; see `platform_metrics_test.go`).
+  Listing `le` values over more than an hour times out, so it lists them per week.
+- **Health**: latency 40% (p95 against `--latency-target`) and error budget 60% (the worse of the API's and
+  the edge's 5xx against `--slo`), PromQL over `[7d]` evaluated at the end of each week. Edge errors leave out
+  the 5xx customer backends returned: a customer's failing backend isn't the platform's error. Traffic
+  growth was dropped from it; the other rows cover growth. About 65k edge 5xx a week (Dec 2026) are answered
+  by the edge without reaching a backend and are still counted; whose they are needs the edge's access logs.
+  Selectors are flags (`--api-selector`, `--edge-selector`); run `platform discover` to see the jobs.
+- `--debug` prints every PromQL, SQL and UsageQuery.
+- **Reaching prod Grafana**: `grafana.prod.env.datum.net` is behind a Google sign-in gateway that
+  redirects API calls, so a service-account token can't get through it (staging has a token path,
+  infra#11040; prod doesn't yet). Port-forward instead, with credentials in a separate kubeconfig
+  (run it with bash, not `sh`):
+  `~/src/datum-cloud/infra/bin/use_gke --kubeconfig /tmp/kube-prod prod`, then
+  `KUBECONFIG=/tmp/kube-prod kubectl -n telemetry-system port-forward svc/grafana-service 13000:3000` and
+  `GRAFANA_URL=http://127.0.0.1:13000`. Set `GRAFANA_PROM_DATASOURCE=9947151d-6925-4758-bf85-73327a9296cf`
+  ("Service Metrics"): Grafana's replicas disagree about which Prometheus datasource is the default.
+- **Edge selector**: `--edge-selector` defaults to customer traffic on the customer-facing edge,
+  `job="datum-downstream-gateway/envoy-proxies",envoy_http_conn_manager_prefix!~"admin|eg-.*"`. The same
+  Envoy metrics come from telemetry shipping and the infrastructure control plane's ingress, which once
+  doubled a week's egress. On the edge proxies, the `admin` and `eg-stats-http` listeners answer Prometheus
+  scrapes (about 15 times the customer bytes) and `eg-ready-http` answers readiness probes (about 40% of
+  requests); counting them once put Q4's cost per GB 30 times too low.
+- **Explainer site** (`site/`): a static page showing how ghost revenue and cost per GB are built, week by week. It
+  runs on Datum Compute as workload `scorecard` in project `datum-cloud`, network `scorecard`
+  (`nginxinc/nginx-unprivileged`, general-purpose, us-central-1). The page and its `ghost.json` and
+  `cost.json` snapshots are mounted from ConfigMap `scorecard-site`; `site/nginx.conf` (ConfigMap `scorecard-nginx`)
+  makes nginx listen on IPv6, which Datum networks require. Refresh it with
+  `task site:publish SESSION=you@datum.net@api.datum.net PRICES_SESSION=you@datum.net@api.staging.env.datum.net`.
+  With `GRAFANA_TOKEN` set it also refreshes cost per GB; without it the published cost data is kept.
+  It names no billing accounts; the cost section lists each week's top talkers (project and route, from
+  `envoy_cluster_upstream_cx_rx_bytes_total` by route, with projects from the edge's `kube_namespace_labels`). Goals (the doc's Target column) are constants in
+  `site/index.html`: `COST_GOAL` ($/GB) and `LAT_TARGET` (ms); keep them in step with the doc.
 
 ### Incidents Command (`cmd/incidents.go`)
 
@@ -222,7 +298,7 @@ Based on commit history:
 
 ## Testing
 
-- No automated tests currently (no `*_test.go` files)
+- `cmd/platform_metrics_test.go` covers the histogram percentile math; run `go test ./cmd`
 - Manual testing via building and running commands
 - Use `--limit` flag to test with smaller data sets
 - Use `--debug` flags for troubleshooting
